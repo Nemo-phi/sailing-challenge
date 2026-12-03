@@ -1,0 +1,1760 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sailing replay</title>
+<link rel="icon" href="data:,">
+<!--
+  Sailing challenge: replay viewer and "sail it yourself" mode.
+
+  Replay: open a JSON file written by sailing_challenge.save_replay / record_replay (button or drag and drop).
+          Works from the file system, no server needed. ?replay=a.json,b.json loads files by URL.
+  Sail it yourself: the real environment (the sailing_challenge package) runs in the page with Pyodide.
+          The page fetches the package from ../sailing_challenge/ (or ?pkg=<url>), so it needs a web server:
+            cd repo_challenge && python -m http.server 8000   ->   http://localhost:8000/replay/
+          On GitHub Pages it works as is (the .nojekyll file at the root of the repository is needed).
+-->
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d232b; --muted: #5d6875; --border: #d9dee5;
+  --accent: #1f6feb; --accent-text: #ffffff; --chip: #eef1f5;
+  --water-lo: #eef5fb; --water-hi: #6f9fcb; --arrow: rgba(25, 52, 82, 0.62);
+  --island: #000000; --goal: #c99700; --start: #3b4654; --bad: #d1242f;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12161c; --panel: #1b2129; --text: #e4e9f0; --muted: #98a3b0; --border: #2e3742;
+    --accent: #4c8dff; --accent-text: #0b0f14; --chip: #252d37;
+    --water-lo: #1c3348; --water-hi: #3f7aa8; --arrow: rgba(220, 234, 247, 0.55);
+    --island: #000000; --goal: #f2c230; --start: #c9d3de; --bad: #ff6b6b;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12161c; --panel: #1b2129; --text: #e4e9f0; --muted: #98a3b0; --border: #2e3742;
+  --accent: #4c8dff; --accent-text: #0b0f14; --chip: #252d37;
+  --water-lo: #1c3348; --water-hi: #3f7aa8; --arrow: rgba(220, 234, 247, 0.55);
+  --island: #000000; --goal: #f2c230; --start: #c9d3de; --bad: #ff6b6b;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px;
+  border-bottom: 1px solid var(--border); background: var(--panel); }
+header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+.tabs { display: flex; gap: 4px; }
+.tabs button { border: 1px solid var(--border); background: var(--chip); color: var(--text);
+  padding: 5px 12px; border-radius: 6px; cursor: pointer; font: inherit; }
+.tabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+main { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px; align-items: flex-start; }
+#mapwrap { flex: 1 1 520px; max-width: min(100%, calc(100vh - 110px)); min-width: 0; }
+#mapbox { position: relative; width: 100%; aspect-ratio: 1 / 1; border: 1px solid var(--border);
+  border-radius: 6px; overflow: hidden; background: var(--water-lo); }
+#map { width: 100%; height: 100%; display: block; }
+#drop { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+  padding: 24px; color: var(--muted); pointer-events: none; }
+#mapbox.dragging { outline: 3px dashed var(--accent); outline-offset: -6px; }
+#hover { min-height: 1.45em; color: var(--muted); font-size: 12.5px; margin-top: 6px;
+  font-variant-numeric: tabular-nums; }
+.legend { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+.legend b { color: var(--text); }
+aside { flex: 1 1 340px; max-width: 520px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+section.card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+section.card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+  margin: 0 0 8px; font-weight: 600; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+button, select, input[type=number] { font: inherit; color: var(--text); background: var(--chip);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; }
+button { cursor: pointer; }
+button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+input[type=range] { flex: 1 1 160px; min-width: 120px; accent-color: var(--accent); }
+input[type=number] { width: 7em; }
+label { display: inline-flex; align-items: center; gap: 5px; }
+.muted { color: var(--muted); }
+.mono { font-variant-numeric: tabular-nums; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 4px 5px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+th { color: var(--muted); font-weight: 600; }
+td.num, th.num { text-align: right; }
+.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; }
+.tablewrap { overflow-x: auto; }
+.keypad { display: grid; grid-template-columns: repeat(3, 64px); gap: 6px; }
+.keypad button { height: 52px; padding: 2px; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; line-height: 1.1; }
+.keypad button .k { font-size: 11px; color: var(--muted); }
+.keypad button.current { outline: 2px solid var(--accent); }
+.status { padding: 8px 10px; border-radius: 6px; background: var(--chip); }
+.status.error { color: var(--bad); }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-variant-numeric: tabular-nums; }
+.kv div:nth-child(odd) { color: var(--muted); }
+.hidden { display: none !important; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; padding: 3px 10px; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+#overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px;
+  pointer-events: none; }
+#overlay .box { pointer-events: auto; background: rgba(12, 22, 36, 0.86); color: #f2f6fb; border-radius: 10px;
+  padding: 16px 20px; max-width: 360px; text-align: center; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); }
+#overlay .box h3 { margin: 0 0 6px; font-size: 20px; }
+#overlay .box table { margin: 8px auto 0; width: auto; color: inherit; }
+#overlay .box td { border-color: rgba(255, 255, 255, 0.15); }
+#overlay .box button { margin-top: 12px; }
+/* game mode (a demo file with SAILING_EMBED.game): one race, no menus */
+body.game header, body.game #panel-replay, body.game #play-setup, body.game #drop,
+body.game #legend, body.game #hover, body.game .no-game { display: none !important; }
+/* the map takes the whole height of the window; everything else in a narrow column on its right (or below it) */
+body.game main { display: grid; grid-template-columns: auto minmax(280px, 360px); gap: 12px; padding: 12px;
+  align-items: start; justify-content: center; }
+body.game #mapwrap { width: min(calc(100vh - 24px), calc(100vw - 316px)); max-width: none; min-width: 0; }
+body.game aside { max-width: none; max-height: calc(100vh - 24px); overflow-y: auto; gap: 10px; font-size: 13px; }
+body.game aside section.card { padding: 10px 12px; }
+body.game #game-title { font-size: 17px; font-weight: 650; padding: 2px 2px 0; }
+body.game #scenario-row { margin: 0 0 4px; }
+body.game #play-scenario { max-width: 100%; }
+#board-table td, #board-table th { padding: 3px 4px; }
+#overlay .cheer { font-size: 15px; font-weight: 650; margin: 6px 0 2px; }
+#overlay .cheer.crown { font-size: 22px; color: #ffd54a; text-shadow: 0 0 12px rgba(255, 200, 40, 0.6); }
+#overlay .sub { opacity: .8; font-size: 13px; }
+#overlay input[type=text] { width: 10em; }
+#confetti { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+#confetti span { position: absolute; top: -12px; width: 8px; height: 12px; border-radius: 2px; opacity: .95;
+  animation: confetti-fall 1.9s ease-in forwards; }
+@keyframes confetti-fall { to { transform: translateY(110vh) rotate(760deg); opacity: 0.2; } }
+#board-table tr.new td { background: rgba(76, 141, 255, 0.18); }
+#board-name { width: 9em; font: inherit; color: var(--text); background: var(--chip); border: 1px solid var(--border);
+  border-radius: 6px; padding: 3px 7px; }
+body.game #intro p { margin: 0 0 4px; }
+body.game #play-controls h2 { display: none; }
+body.game #play-controls .row { margin: 0; gap: 10px !important; }
+body.game #play-controls .muted { flex: 1 1 110px !important; font-size: 12px !important; }
+body.game .keypad { grid-template-columns: repeat(3, 56px); gap: 4px; }
+body.game .keypad button { height: 38px; font-size: 13px; }
+@media (max-width: 860px) {   /* small screens and phones: one column, the keypad right under the map */
+  body.game main { grid-template-columns: 1fr; padding: 8px; gap: 8px; }
+  body.game #mapwrap { width: min(100%, calc(100vh - 24px)); justify-self: center; }
+  body.game aside { display: contents; }
+  body.game #game-title { order: -2; } body.game #game-scenario { order: -1; } body.game #mapwrap { order: 0; }
+  body.game #play-controls { order: 1; } body.game #game-board { order: 2; } body.game #intro { order: 3; }
+  body.game #panel-play { order: 4; }
+  body.game .keypad { grid-template-columns: repeat(3, 1fr); width: min(100%, 330px); }
+  body.game .keypad button { height: 52px; font-size: 15px; }
+}
+.keypad button { touch-action: manipulation; }
+body:not(.game) .game-only { display: none !important; }
+#episode-row label { width: 100%; min-width: 0; }
+#episode { flex: 1 1 auto; min-width: 0; width: 100%; text-overflow: ellipsis; }
+#file { max-width: 100%; }
+code { background: var(--chip); padding: 1px 4px; border-radius: 4px; font-size: 12.5px; }
+@media (max-width: 600px) {
+  main { padding: 16px; }
+  #mapwrap { max-width: 100%; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Sailing challenge</h1>
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tab-replay" aria-selected="true">Replay</button>
+    <button role="tab" id="tab-play" aria-selected="false">Sail it yourself</button>
+  </div>
+  <span class="muted" id="subtitle"></span>
+  <label class="muted" id="style-label" style="margin-left:auto">Map <select id="opt-style">
+    <option value="pretty" selected>pretty</option><option value="plain">plain</option></select></label>
+</header>
+
+<main>
+  <div id="mapwrap">
+    <div id="mapbox">
+      <canvas id="map"></canvas>
+      <div id="drop">Open a replay file (JSON) or drop it here.<br>Or try “Sail it yourself”.</div>
+      <div id="overlay" class="hidden"></div>
+      <div id="confetti"></div>
+    </div>
+    <div id="hover"></div>
+    <div class="legend" id="legend"></div>
+  </div>
+
+  <aside>
+    <section class="card hidden" id="intro"></section>
+    <!-- ======================================================= replay panel -->
+    <div id="panel-replay">
+      <section class="card">
+        <h2>Replay file</h2>
+        <div class="row">
+          <input type="file" id="file" accept=".json,application/json" multiple>
+        </div>
+        <div class="muted" style="font-size:12.5px">Examples: three training races of the template and of Q0
+          (notebooks 3 and 4), <a href="?replay=examples/replay_seed1.json,examples/replay_seed4.json,examples/replay_seed8.json">open them</a>
+          (online; from your disk, choose the files of <code>replay/examples/</code>).</div>
+        <div class="row hidden" id="episode-row">
+          <label>Episode <select id="episode"></select></label>
+        </div>
+        <div class="muted" id="episode-info"></div>
+      </section>
+
+      <section class="card" id="transport">
+        <h2>Playback</h2>
+        <div class="row">
+          <button id="btn-start" title="Back to the start (Home)">⏮</button>
+          <button id="btn-back" title="One step back (←)">◀︎ 1</button>
+          <button id="btn-play" class="primary" title="Play / pause (space)">▶ Play</button>
+          <button id="btn-fwd" title="One step forward (→)">1 ▶︎</button>
+          <label>Speed <select id="speed">
+            <option value="2">2 steps/s</option><option value="5">5 steps/s</option>
+            <option value="10" selected>10 steps/s</option><option value="20">20 steps/s</option>
+            <option value="50">50 steps/s</option></select></label>
+        </div>
+        <div class="row">
+          <input type="range" id="slider" min="0" max="1" step="0.01" value="0" aria-label="Time">
+          <span class="mono" id="time-label">step 0</span>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="opt-wind" checked> wind arrows</label>
+          <label>Trails <select id="opt-trail"><option value="all" selected>whole race</option>
+            <option value="20">last 20 steps</option><option value="0">none</option></select></label>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Boats</h2>
+        <div class="tablewrap"><table id="boats">
+          <thead><tr><th></th><th>Boat</th><th class="num">Score</th><th class="num">Arrival</th>
+            <th class="num">Crashes</th><th class="num">Speed</th></tr></thead>
+          <tbody></tbody></table></div>
+        <div class="muted" style="margin-top:6px">Arrival: fractional time of arrival in steps (score = 100 · 0.995<sup>arrival</sup>).</div>
+      </section>
+    </div>
+
+    <!-- ======================================================= play panel -->
+    <div id="panel-play" class="hidden">
+      <section class="card" id="play-setup">
+        <h2>Sail it yourself</h2>
+        <div class="status" id="py-status">The real environment runs in your browser (Python with Pyodide). Press “Start” to load it.</div>
+        <div class="row hidden" id="scenario-row">
+          <label>Scenario <select id="play-scenario"></select></label>
+        </div>
+        <div class="row">
+          <label>Seed <input type="number" id="play-seed" value="1" min="0" step="1"></label>
+          <label title="Only the base wind, which never changes"><input type="checkbox" id="play-static"> static wind</label>
+          <button class="primary" id="btn-new">Start</button>
+        </div>
+        <div class="muted" id="play-regime-note">Training regime. Seeds 1 to 20 are the fixed training seeds.</div>
+        <div class="row hidden" id="agents-row">
+          <button id="btn-agents" title="Run the agents in your browser on this scenario, then race against them">Add the agents' boats</button>
+          <span class="muted" id="agents-status"></span>
+        </div>
+      </section>
+
+      <section class="card" id="play-controls">
+        <h2>Helm</h2>
+        <div class="row" style="align-items:flex-start; gap:16px">
+          <div class="keypad" id="keypad"></div>
+          <div class="muted" id="keys-hint" style="flex:1 1 150px; font-size:12.5px">
+            One key = one step. Keys: <span id="keys-label">Q W E / A S D / Z X C</span>,
+            the numeric keypad, or the arrows (two arrows together: a diagonal). The middle key stays. R: restart.
+            Or click on the map: one step towards the click (on the boat: stay).
+            <div class="row" style="margin-top:8px">Letters <span class="seg" role="group" aria-label="Keyboard">
+              <button id="kb-qwerty" aria-pressed="true">QWERTY</button><button id="kb-azerty" aria-pressed="false">AZERTY</button></span></div>
+          </div>
+        </div>
+        <div class="row">
+          <label title="A star of the 9 moves around the boat: the longer the ray, the faster the move; a red cross hits an island">
+            <input type="checkbox" id="opt-preview"> Navigation helper</label>
+        </div>
+        <div class="row no-game">
+          <label><input type="checkbox" id="opt-auto"> sail on automatically</label>
+          <select id="auto-speed"><option value="2">2 steps/s</option><option value="4" selected>4 steps/s</option>
+            <option value="8">8 steps/s</option></select>
+        </div>
+        <div class="row no-game">
+          <label><input type="checkbox" id="opt-ghosts" checked> race against the boats of the replay (same seed)</label>
+        </div>
+      </section>
+
+      <section class="card game-only" id="game-scenario">
+        <h2>Scenario</h2>
+        <div id="scenario-note" class="muted"></div>
+      </section>
+
+      <section class="card game-only" id="game-board">
+        <div class="row" style="justify-content:space-between; margin:0 0 4px">
+          <h2 style="margin:0">Leaderboard</h2>
+          <span class="seg" role="group" aria-label="Leaderboard"><button id="board-tab-race" aria-pressed="true">This race</button><button
+            id="board-tab-overall" aria-pressed="false">Overall</button></span>
+        </div>
+        <div class="muted" id="board-title" style="font-size:12px"></div>
+        <table id="board-table"><tbody></tbody></table>
+        <div class="muted" id="board-reference" style="margin-top:4px; font-size:12px"></div>
+        <div class="row" style="margin-top:6px">
+          <label>Name <input type="text" id="board-name" maxlength="20" placeholder="your name"></label>
+          <button id="board-clear" title="Clear the leaderboard of this race in this browser">Clear</button>
+        </div>
+        <div class="muted" id="board-source" style="font-size:12px">Kept in this browser only.</div>
+      </section>
+
+      <section class="card game-only" id="game-opponents">
+        <h2>Opponents</h2>
+        <div id="opponents-list"></div>
+        <div class="muted" style="margin-top:6px">Tick one to see it race next to you, step by step.</div>
+      </section>
+
+      <section class="card">
+        <h2>Boat</h2>
+        <div class="kv" id="play-info"></div>
+        <div class="row" style="margin-top:10px">
+          <button id="btn-undo" title="Restart the same seed (R)">Restart</button>
+          <button id="btn-to-replay" class="no-game">Add my race to the replay</button>
+          <button id="btn-download" class="no-game">Download my replay</button>
+        </div>
+      </section>
+    </div>
+  </aside>
+</main>
+
+<script>
+"use strict";
+// ================================================================================================ constants
+const PYODIDE_VERSION = "0.27.2";
+const PYODIDE_URL = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
+const PARAMS = new URLSearchParams(location.search);
+const PKG_URL = new URL(PARAMS.get("pkg") || "../sailing_challenge/", location.href).href;
+const PKG_DATA_FILES = ["regimes/train.json"];
+// A self-contained copy of this page can set window.SAILING_EMBED before this script (nothing else changes):
+//   files: {path: source} of the package (no server needed), scenarios: [{label, regime, seed, static_wind, note}],
+//   replays: [replay, ...] loaded at start, agents: {module: Python source, names: [class names]}, intro: HTML, tab.
+const EMBED = window.SAILING_EMBED || null;
+const GAME = !!(EMBED && EMBED.game);   // game mode: one race on a fixed scenario, no menus, opponents to tick   // data files read by the package (the modules are found by their imports)
+const BOAT_COLORS = ["#d55e00", "#009e73", "#cc79a7", "#e69f00", "#7b3294", "#8c564b", "#b8860b", "#17a2b8"];
+const PLAYER_COLOR = "#ff1f5b";
+const ACTION_NAMES = ["N", "NE", "E", "SE", "S", "SW", "W", "NW", "STAY"];
+const ACTION_ARROWS = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖", "•"];
+const KEYPAD_ORDER = [7, 0, 1, 6, 8, 2, 5, 4, 3];   // NW N NE / W STAY E / SW S SE
+const KEYPAD_CODES = ["KeyQ", "KeyW", "KeyE", "KeyA", "KeyS", "KeyD", "KeyZ", "KeyX", "KeyC"];
+const KEY_TO_ACTION = {};
+KEYPAD_ORDER.forEach((a, k) => { KEY_TO_ACTION[KEYPAD_CODES[k]] = a; });
+Object.assign(KEY_TO_ACTION, { Numpad8: 0, Numpad9: 1, Numpad6: 2, Numpad3: 3, Numpad2: 4, Numpad1: 5, Numpad4: 6,
+  Numpad7: 7, Numpad5: 8 });
+// The 9 letters of the 3 x 3 block, in the order of KEYPAD_ORDER, for each keyboard layout. A letter key acts by the
+// letter it types (so that the letters on screen are the ones to press); other keys of the block act by their position.
+const LAYOUT_KEYS = { qwerty: "qweasdzxc", azerty: "azeqsdwxc" };
+let KEY_LAYOUT = (navigator.language || "").toLowerCase().startsWith("fr") ? "azerty" : "qwerty";
+// Arrows: two arrows pressed together (within ARROW_CHORD_MS) make a diagonal, e.g. up and left = NW.
+const ARROW_VECTORS = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+const VECTOR_ACTION = { "0,1": 0, "1,1": 1, "1,0": 2, "1,-1": 3, "0,-1": 4, "-1,-1": 5, "-1,0": 6, "-1,1": 7 };
+const ARROW_CHORD_MS = 70;
+
+const $ = (id) => document.getElementById(id);
+function isPretty() { return $("opt-style").value === "pretty"; }
+function updateLegend() {
+  $("legend").innerHTML = isPretty()
+    ? "<b>The island covers exactly the forbidden cells</b> (outlined), beach included. Arrows: wind (where it blows to); " +
+      "white water: stronger wind. Start at the bottom, finish in the light at the top."
+    : "<b>Black cells are forbidden.</b> Arrows: wind (where it blows to), background: wind speed. " +
+      "Start at the bottom, finish in the light at the top.";
+}
+const fmt = (x, d = 1) => (x === null || x === undefined) ? "–" : Number(x).toFixed(d);
+function compassFrom(u, v) { return ((Math.atan2(-u, -v) * 180 / Math.PI) % 360 + 360) % 360; }
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])); }
+
+// ================================================================================================ data
+function decodeMask(runs, n) {
+  const mask = new Uint8Array(n * n);
+  let k = 0;
+  runs.forEach((len, i) => { if (i % 2 === 1) mask.fill(1, k, k + len); k += len; });
+  if (k !== n * n) throw new Error(`island mask: ${k} cells instead of ${n * n}`);
+  return mask;
+}
+
+function prepareEpisode(rep, filename) {
+  if (rep.format !== "sailing-replay") throw new Error(`${filename} is not a sailing replay`);
+  if (rep.version > 1) console.warn("replay format newer than this page:", rep.version);
+  const n = rep.grid_size, scale = rep.wind.scale;
+  const frames = rep.wind.frames.map(f => ({ t: f.t, u: Float32Array.from(f.u, x => x / scale),
+                                              v: Float32Array.from(f.v, x => x / scale) }));
+  const ep = { rep, filename, n, mask: decodeMask(rep.island_mask, n), windN: rep.wind.resolution, frames,
+               boats: [], T: 0, colorIndex: 0 };
+  rep.boats.forEach(b => addBoat(ep, b));
+  return ep;
+}
+
+function addBoat(ep, b, color) {
+  const traj = b.trajectory, last = traj.length - 1;
+  // time of trajectory[k] is k, except the arrival point, reached at the fractional arrival time
+  const times = traj.map((_, k) => k);
+  if (b.arrived && b.arrival_time !== null && last > 0) times[last] = Math.max(last - 1, Math.min(last, b.arrival_time));
+  const boat = { ...b, times, tEnd: times[last], visible: true,
+                 color: color || BOAT_COLORS[ep.colorIndex++ % BOAT_COLORS.length] };
+  ep.boats.push(boat);
+  ep.T = Math.max(ep.T, boat.tEnd);
+  return boat;
+}
+
+function frameAt(frames, t) {
+  let lo = 0, hi = frames.length - 1;
+  const s = Math.floor(t + 1e-9);
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (frames[mid].t <= s) lo = mid; else hi = mid - 1; }
+  return frames[lo];
+}
+
+function boatAt(boat, t) {
+  const tr = boat.trajectory, times = boat.times, last = tr.length - 1;
+  if (t >= boat.tEnd || last === 0) {
+    const k = last, h = k > 0 ? [tr[k][0] - tr[k - 1][0], tr[k][1] - tr[k - 1][1]] : [0, 1];
+    return { pos: tr[k], k, heading: h, speed: k > 0 ? Math.hypot(h[0], h[1]) / Math.max(times[k] - times[k - 1], 1e-9) : 0 };
+  }
+  let k = Math.min(Math.floor(t), last - 1);
+  const dt = times[k + 1] - times[k], f = dt > 0 ? (t - times[k]) / dt : 1;
+  const a = tr[k], b = tr[k + 1];
+  const h = [b[0] - a[0], b[1] - a[1]];
+  return { pos: [a[0] + f * h[0], a[1] + f * h[1]], k, heading: h, speed: Math.hypot(h[0], h[1]) / Math.max(dt, 1e-9) };
+}
+
+// ================================================================================================ drawing
+const canvas = $("map"), ctx = canvas.getContext("2d");
+let css = {};
+function readColors() {
+  const s = getComputedStyle(document.documentElement);
+  for (const k of ["water-lo", "water-hi", "arrow", "island", "goal", "start", "bad", "text", "panel"])
+    css[k] = s.getPropertyValue("--" + k).trim();
+}
+function hexToRgb(h) { const x = parseInt(h.slice(1), 16); return [(x >> 16) & 255, (x >> 8) & 255, x & 255]; }
+
+const maskCanvas = document.createElement("canvas");
+let maskKey = null;
+function maskImage(mask, n) {
+  if (maskKey === mask) return maskCanvas;
+  maskCanvas.width = n; maskCanvas.height = n;
+  const c = maskCanvas.getContext("2d"), img = c.createImageData(n, n);
+  const rgb = hexToRgb(css.island.startsWith("#") ? css.island : "#000000");
+  for (let i = 0; i < n * n; i++) if (mask[i]) {   // image row j holds cells y = j (the drawing transform flips y)
+    img.data.set([rgb[0], rgb[1], rgb[2], 255], 4 * i);
+  }
+  c.putImageData(img, 0, 0);
+  maskKey = mask;
+  return maskCanvas;
+}
+
+const windCanvas = document.createElement("canvas");
+function windImage(wind) {
+  const m = wind.n;
+  windCanvas.width = m; windCanvas.height = m;
+  const c = windCanvas.getContext("2d"), img = c.createImageData(m, m);
+  const lo = hexToRgb(css["water-lo"]), hi = hexToRgb(css["water-hi"]);
+  for (let i = 0; i < m * m; i++) {
+    const s = Math.min(1, Math.hypot(wind.u[i], wind.v[i]) / 20);   // 0 -> 20 (base wind: 10)
+    img.data.set([lo[0] + s * (hi[0] - lo[0]), lo[1] + s * (hi[1] - lo[1]), lo[2] + s * (hi[2] - lo[2]), 255], 4 * i);
+  }
+  c.putImageData(img, 0, 0);
+  return windCanvas;
+}
+
+// ------------------------------------------------------------------ pretty layer (drawing only: the rules do not change)
+// The island is painted exactly over the forbidden cells (beach included) and outlined along the cell edges.
+// Same algorithm as sailing_challenge.render.terrain_rgb (Python): exact distance to the coast, value noise, hillshade.
+const TERRAIN_UPSAMPLE = 4;
+function hash2(ix, iy, seed) {
+  let h = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 982451653)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+function valueNoise(x, y, seed) {
+  const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  const a = hash2(x0, y0, seed), b = hash2(x0 + 1, y0, seed), c = hash2(x0, y0 + 1, seed), d = hash2(x0 + 1, y0 + 1, seed);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function fbm(x, y) {   // x, y in cells; value in [0, 1]
+  return 0.5 * valueNoise(x / 8, y / 8, 1) + 0.3 * valueNoise(x / 4, y / 4, 2) + 0.2 * valueNoise(x / 2, y / 2, 3);
+}
+// exact Euclidean distance transform (Felzenszwalb and Huttenlocher): distance from every pixel to the nearest
+// pixel where feature[i] is true, in pixels.
+function edt(feature, N) {
+  const INF = 1e20, f = new Float64Array(N), d = new Float64Array(N), v = new Int32Array(N), z = new Float64Array(N + 1);
+  const g = new Float64Array(N * N);
+  for (let i = 0; i < N * N; i++) g[i] = feature[i] ? 0 : INF;
+  function pass(get, set) {
+    for (let line = 0; line < N; line++) {
+      for (let q = 0; q < N; q++) f[q] = get(line, q);
+      let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+      for (let q = 1; q < N; q++) {
+        let sv = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+        while (sv <= z[k]) { k--; sv = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+        k++; v[k] = q; z[k] = sv; z[k + 1] = INF;
+      }
+      k = 0;
+      for (let q = 0; q < N; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + f[v[k]]; }
+      for (let q = 0; q < N; q++) set(line, q, d[q]);
+    }
+  }
+  pass((y, x) => g[y * N + x], (y, x, val) => { g[y * N + x] = val; });
+  pass((x, y) => g[y * N + x], (x, y, val) => { g[y * N + x] = val; });
+  for (let i = 0; i < N * N; i++) g[i] = Math.sqrt(g[i]);
+  return g;
+}
+function smoothstep(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+function ramp(stops, x) {   // stops: [[x, [r, g, b]], ...] sorted by x
+  if (x <= stops[0][0]) return stops[0][1];
+  for (let k = 1; k < stops.length; k++) if (x <= stops[k][0]) {
+    const [x0, c0] = stops[k - 1], [x1, c1] = stops[k], t = (x - x0) / (x1 - x0);
+    return [c0[0] + t * (c1[0] - c0[0]), c0[1] + t * (c1[1] - c0[1]), c0[2] + t * (c1[2] - c0[2])];
+  }
+  return stops[stops.length - 1][1];
+}
+const SEA_STOPS = [[0, [159, 224, 214]], [1.5, [108, 198, 207]], [5, [58, 156, 200]], [14, [36, 112, 168]], [30, [29, 90, 143]]];
+const LAND_STOPS = [[0, [147, 194, 100]], [0.3, [106, 165, 72]], [0.55, [63, 122, 53]], [0.8, [141, 129, 115]],
+                    [1.0, [176, 167, 155]], [1.15, [244, 244, 242]]];
+const SAND_WET = [214, 189, 134], SAND_DRY = [236, 220, 174], LAKE_DEEP = [62, 134, 191], LAKE_SHORE = [121, 189, 227];
+
+// lake: an elongated ellipse tilted by 25 degrees, and a smaller lobe to the south-east; 1 on the shore, < 1 inside
+const LAKE_OFFSET = [0.18, 0.22];   // from the centre of the deepest part of the island, in units of its depth
+const LAKE_PARTS = [[0, 0, 1.35, 0.75, 25], [0.55, -0.75, 0.7, 0.55, -30]];   // [dx/r, dy/r, a/r, b/r, angle]
+function lakeShape(dx, dy, r) {
+  let e = Infinity;
+  for (const [px, py, a, b, angle] of LAKE_PARTS) {
+    const t = angle * Math.PI / 180, x = dx - px * r, y = dy - py * r;
+    const u = x * Math.cos(t) + y * Math.sin(t), v = -x * Math.sin(t) + y * Math.cos(t);
+    e = Math.min(e, Math.hypot(u / (a * r + 1e-9), v / (b * r + 1e-9)));
+  }
+  return e;
+}
+
+function terrainRGB(mask, n, F = TERRAIN_UPSAMPLE) {   // Float32Array (N * N * 3), colours 0..255, row j = fine row j from the south
+  const N = n * F;
+  const land = new Uint8Array(N * N);
+  for (let Y = 0; Y < N; Y++) for (let X = 0; X < N; X++) land[Y * N + X] = mask[(Y / F | 0) * n + (X / F | 0)];
+  const sea = land.map(v => 1 - v);
+  const dIn = edt(sea, N), dOut = edt(land, N);
+  let dmax = 0;
+  for (let i = 0; i < N * N; i++) { dIn[i] = land[i] ? (dIn[i] - 0.5) / F : 0; dOut[i] = land[i] ? 0 : (dOut[i] - 0.5) / F; dmax = Math.max(dmax, dIn[i]); }
+  // lake: off the centre of the deepest part of the island, elongated, with a second lobe and an irregular shore
+  let cx = 0, cy = 0, cnt = 0;
+  for (let i = 0; i < N * N; i++) if (dIn[i] >= 0.6 * dmax && dmax > 0) { cx += (i % N + 0.5) / F; cy += ((i / N | 0) + 0.5) / F; cnt++; }
+  cx = cnt ? cx / cnt + LAKE_OFFSET[0] * dmax : 0; cy = cnt ? cy / cnt + LAKE_OFFSET[1] * dmax : 0;
+  const r = 0.2 * dmax;
+  const h = new Float32Array(N * N), lake = new Float32Array(N * N), noise = new Float32Array(N * N);
+  for (let Y = 0; Y < N; Y++) for (let X = 0; X < N; X++) {
+    const i = Y * N + X, x = (X + 0.5) / F, y = (Y + 0.5) / F, nz = fbm(x, y);
+    noise[i] = nz;
+    if (!land[i]) continue;
+    const e = lakeShape(x - cx, y - cy, r) + 0.35 * (0.6 * valueNoise(x / 5, y / 5, 4) + 0.4 * valueNoise(x / 2.5, y / 2.5, 5) - 0.5);
+    lake[i] = (r > 1 && e < 1 && dIn[i] > 2.5) ? e : -1;
+    const m = smoothstep(0, 1, (e - 1) / 1.2);
+    h[i] = smoothstep(0, 1, dIn[i] / 14) * (0.3 + 0.7 * m) * (0.3 + 1.1 * nz * nz);
+  }
+  const rgb = new Float32Array(N * N * 3), lx = -Math.SQRT1_2, ly = Math.SQRT1_2;   // light from the north-west
+  for (let Y = 0; Y < N; Y++) for (let X = 0; X < N; X++) {
+    const i = Y * N + X;
+    let c;
+    if (!land[i]) {
+      c = ramp(SEA_STOPS, dOut[i]);
+      const b = 0.94 + 0.12 * noise[i], foam = dOut[i] < 0.3 ? (1 - dOut[i] / 0.3) * 0.6 : 0;
+      c = [c[0] * b, c[1] * b, c[2] * b].map(v => v + foam * (255 - v));
+    } else if (lake[i] >= 0) {
+      const t = smoothstep(0.6, 1, lake[i]);
+      c = [0, 1, 2].map(k => LAKE_DEEP[k] + t * (LAKE_SHORE[k] - LAKE_DEEP[k]));
+    } else {
+      const xm = Math.max(X - 1, 0), xp = Math.min(X + 1, N - 1), ym = Math.max(Y - 1, 0), yp = Math.min(Y + 1, N - 1);
+      const gx = (h[Y * N + xp] - h[Y * N + xm]) * F / (xp - xm), gy = (h[yp * N + X] - h[ym * N + X]) * F / (yp - ym);
+      const shade = Math.min(1.3, Math.max(0.55, 1 - 3 * (gx * lx + gy * ly)));
+      const sand = 1 - smoothstep(0.75, 1.25, dIn[i]);
+      const sandC = [0, 1, 2].map(k => SAND_WET[k] + smoothstep(0, 0.5, dIn[i]) * (SAND_DRY[k] - SAND_WET[k]));
+      const landC = ramp(LAND_STOPS, h[i]);
+      c = [0, 1, 2].map(k => (sand * sandC[k] + (1 - sand) * landC[k]) * (sand > 0.5 ? 1 : shade));
+    }
+    rgb[3 * i] = c[0]; rgb[3 * i + 1] = c[1]; rgb[3 * i + 2] = c[2];
+  }
+  return { rgb, N };
+}
+
+const terrainCanvas = document.createElement("canvas");
+let terrainKey = null, terrainF = null, coastPath = null;
+function terrainImage(mask, n, F = TERRAIN_UPSAMPLE) {
+  if (terrainKey === mask && terrainF === F) return terrainCanvas;
+  const { rgb, N } = terrainRGB(mask, n, F);
+  terrainCanvas.width = N; terrainCanvas.height = N;
+  const c = terrainCanvas.getContext("2d"), img = c.createImageData(N, N);
+  for (let i = 0; i < N * N; i++) {
+    img.data[4 * i] = rgb[3 * i]; img.data[4 * i + 1] = rgb[3 * i + 1]; img.data[4 * i + 2] = rgb[3 * i + 2]; img.data[4 * i + 3] = 255;
+  }
+  c.putImageData(img, 0, 0);
+  // outline of the forbidden cells: the cell edges between a forbidden cell and a free one
+  coastPath = new Path2D();
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    if (!mask[j * n + i]) continue;
+    if (i === 0 || !mask[j * n + i - 1]) { coastPath.moveTo(i, j); coastPath.lineTo(i, j + 1); }
+    if (i === n - 1 || !mask[j * n + i + 1]) { coastPath.moveTo(i + 1, j); coastPath.lineTo(i + 1, j + 1); }
+    if (j === 0 || !mask[(j - 1) * n + i]) { coastPath.moveTo(i, j); coastPath.lineTo(i + 1, j); }
+    if (j === n - 1 || !mask[(j + 1) * n + i]) { coastPath.moveTo(i, j + 1); coastPath.lineTo(i + 1, j + 1); }
+  }
+  terrainKey = mask; terrainF = F;
+  return terrainCanvas;
+}
+
+// wind on the pretty sea: whitecaps where it blows harder than 10, darker water where it is lighter
+const gustCanvas = document.createElement("canvas");
+function gustImage(wind) {
+  const m = wind.n;
+  gustCanvas.width = m; gustCanvas.height = m;
+  const c = gustCanvas.getContext("2d"), img = c.createImageData(m, m);
+  for (let i = 0; i < m * m; i++) {
+    const sp = Math.hypot(wind.u[i], wind.v[i]);
+    if (sp >= 10) img.data.set([255, 255, 255, 255 * Math.min(0.45, (sp - 10) / 10 * 0.45)], 4 * i);
+    else img.data.set([10, 30, 60, 255 * Math.min(0.4, (10 - sp) / 10 * 0.4)], 4 * i);
+  }
+  c.putImageData(img, 0, 0);
+  return gustCanvas;
+}
+
+function resizeCanvas() {
+  const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(r.width * dpr));
+  if (canvas.width !== w) { canvas.width = w; canvas.height = w; }
+}
+
+// scene: {n, mask, wind: {n, u, v}, goal, goalRadius, start, boats: [{color, trail, pos, heading, ghost, label}],
+//         preview: [{a, event, pos}], from: [x, y], showWind}
+function drawScene(scene) {
+  resizeCanvas();
+  const W = canvas.width, n = scene.n, s = W / n;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, W, W);
+  ctx.setTransform(s, 0, 0, -s, 0, W);          // world coordinates: x east, y north, 1 unit = 1 cell
+  const px = 1 / s;                              // one device pixel in world units
+  const dpr = window.devicePixelRatio || 1, pretty = isPretty();
+  if (pretty) {
+    ctx.imageSmoothingEnabled = true;
+    // a finer picture of the terrain on a big map (same algorithm, 8 pixels per cell instead of 4)
+    ctx.drawImage(terrainImage(scene.mask, n, W > 1100 ? 2 * TERRAIN_UPSAMPLE : TERRAIN_UPSAMPLE), 0, 0, n, n);
+    if (scene.wind) ctx.drawImage(gustImage(scene.wind), 0, 0, n, n);
+    ctx.strokeStyle = "rgba(70, 50, 25, 0.9)"; ctx.lineWidth = 1.0 * dpr * px;
+    ctx.stroke(coastPath);
+  } else {
+    if (scene.wind) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(windImage(scene.wind), 0, 0, n, n);
+    }
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(maskImage(scene.mask, n), 0, 0, n, n);
+  }
+  // goal and start
+  ctx.lineWidth = 2.5 * px * dpr;
+  ctx.strokeStyle = css.goal;
+  if (pretty) {  // the goal as the light of a lighthouse: an orange-yellow glow, brighter at the centre
+    const [gx, gy] = scene.goal, R = scene.goalRadius, E = 5 * R;
+    const glow = ctx.createRadialGradient(gx, gy, 0, gx, gy, E);
+    glow.addColorStop(0, "rgba(255, 247, 189, 0.92)");
+    glow.addColorStop(0.2, "rgba(255, 189, 66, 0.80)");
+    glow.addColorStop(0.4, "rgba(255, 189, 66, 0.52)");
+    glow.addColorStop(0.6, "rgba(255, 189, 66, 0.28)");
+    glow.addColorStop(0.8, "rgba(255, 189, 66, 0.09)");
+    glow.addColorStop(1, "rgba(255, 189, 66, 0)");
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(gx, gy, E, 0, 2 * Math.PI); ctx.fill();
+    ctx.strokeStyle = "rgba(230, 133, 15, 0.95)"; ctx.lineWidth = 1.5 * px * dpr;
+  }
+  ctx.beginPath(); ctx.arc(scene.goal[0], scene.goal[1], scene.goalRadius, 0, 2 * Math.PI); ctx.stroke();
+  ctx.fillStyle = pretty ? "#7a5a3a" : css.start;
+  ctx.fillRect(scene.start[0] - 0.9, scene.start[1] - 0.5, 1.8, 1.0);
+  // wind arrows
+  if (scene.wind && scene.showWind) drawArrows(scene.wind, n, s, scene.mask, pretty);
+  // trails, then boats on top
+  for (const b of scene.boats) {
+    if (b.trail.length < 2) continue;
+    ctx.strokeStyle = b.color; ctx.globalAlpha = b.ghost ? 0.45 : 0.9;
+    ctx.lineWidth = (b.ghost ? 1.5 : 2.2) * dpr * px;
+    ctx.lineJoin = "round";
+    ctx.beginPath(); ctx.moveTo(b.trail[0][0], b.trail[0][1]);
+    for (let k = 1; k < b.trail.length; k++) ctx.lineTo(b.trail[k][0], b.trail[k][1]);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  if (scene.preview && scene.from) drawHelper(scene.preview, scene.from, px * dpr);
+  for (const b of scene.boats) {
+    if (pretty) drawSailboat(b, px * dpr, scene.wind ? windAt(scene.wind, n, b.pos) : [0, -1]);
+    else drawBoat(b, px * dpr);
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (scene.hud) drawHud(scene.hud);
+}
+
+// Navigation helper: a star of the 9 moves around the boat. Each ray points where that move takes the boat on the next
+// step, scaled so that the farthest move reaches HELPER_RADIUS cells: the longer and brighter the ray, the faster the move.
+// A red cross: the move would hit an island. Gold: the move reaches the goal.
+const HELPER_RADIUS = 12;
+function drawHelper(preview, from, pw) {   // pw: one CSS pixel in world units
+  const [fx, fy] = from;
+  const lens = preview.filter(p => p.event !== "crash").map(p => Math.hypot(p.pos[0] - fx, p.pos[1] - fy));
+  const maxLen = Math.max(1e-9, ...lens);
+  const k = HELPER_RADIUS / maxLen;
+  ctx.lineCap = "round";
+  const segment = (x, y, color, width) => {
+    ctx.strokeStyle = color; ctx.lineWidth = width;
+    ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(x, y); ctx.stroke();
+  };
+  for (const p of preview) {
+    if (p.event === "crash") {
+      const d = ACTION_DIRS[p.a], L = 0.35 * HELPER_RADIUS, x = fx + L * d[0], y = fy + L * d[1];
+      drawCross(x, y, 0.9, "rgba(10, 20, 35, 0.6)", 4 * pw);
+      drawCross(x, y, 0.9, css.bad, 2.2 * pw);
+      continue;
+    }
+    const dx = p.pos[0] - fx, dy = p.pos[1] - fy, len = Math.hypot(dx, dy);
+    if (len < 1e-6) continue;
+    const r = len / maxLen, x = fx + k * dx, y = fy + k * dy;   // r: 1 for the farthest move
+    const rgb = p.event === "arrive" ? "255, 215, 64" : "255, 255, 255";
+    segment(x, y, `rgba(10, 20, 35, ${0.25 + 0.35 * r})`, (2.4 + 3 * r) * pw);   // dark halo, for the contrast
+    segment(x, y, `rgba(${rgb}, ${0.3 + 0.7 * r})`, (1 + 2 * r) * pw);
+    ctx.fillStyle = `rgba(${rgb}, ${0.3 + 0.7 * r})`; ctx.strokeStyle = "rgba(10, 20, 35, 0.7)"; ctx.lineWidth = 1 * pw;
+    ctx.beginPath(); ctx.arc(x, y, (2 + 2.5 * r) * pw, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+  }
+}
+
+// the step counter (and a line under it), in the top-left corner of the map: [big text, small text]
+function drawHud([big, small]) {
+  const W = canvas.width, pad = Math.round(W * 0.018);
+  const dpr = window.devicePixelRatio || 1;
+  const fBig = Math.max(14, Math.min(Math.round(W * 0.052), Math.round(40 * dpr)));
+  const fSmall = Math.max(10, Math.min(Math.round(W * 0.026), Math.round(18 * dpr)));
+  ctx.font = `700 ${fBig}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+  let w = ctx.measureText(big).width;
+  if (small) { ctx.font = `500 ${fSmall}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`; w = Math.max(w, ctx.measureText(small).width); }
+  const h = fBig * 1.15 + (small ? fSmall * 1.35 : 0) + pad;
+  ctx.fillStyle = "rgba(10, 20, 35, 0.6)";
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(pad, pad, w + 2 * pad, h, pad * 0.8); else ctx.rect(pad, pad, w + 2 * pad, h);
+  ctx.fill();
+  ctx.fillStyle = "#ffffff"; ctx.textBaseline = "top";
+  ctx.font = `700 ${fBig}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+  ctx.fillText(big, 2 * pad, 1.5 * pad);
+  if (small) {
+    ctx.font = `500 ${fSmall}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+    ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+    ctx.fillText(small, 2 * pad, 1.5 * pad + fBig * 1.15);
+  }
+}
+const ACTION_DIRS = [[0, 1], [Math.SQRT1_2, Math.SQRT1_2], [1, 0], [Math.SQRT1_2, -Math.SQRT1_2], [0, -1],
+                     [-Math.SQRT1_2, -Math.SQRT1_2], [-1, 0], [-Math.SQRT1_2, Math.SQRT1_2], [0, 0]];
+
+function drawCross(x, y, r, color, lw) {
+  ctx.strokeStyle = color; ctx.lineWidth = lw;
+  ctx.beginPath(); ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r); ctx.moveTo(x - r, y + r); ctx.lineTo(x + r, y - r);
+  ctx.stroke();
+}
+
+function drawArrows(wind, n, s, mask, pretty) {
+  const m = wind.n, b = n / m, dpr = window.devicePixelRatio || 1;
+  const stride = b * s < 11 * dpr ? 2 : 1;       // fewer arrows on small screens
+  const color = pretty ? "rgba(255, 255, 255, 0.6)" : css.arrow;
+  ctx.strokeStyle = color; ctx.fillStyle = color;
+  ctx.lineWidth = 1.1 * dpr / s;
+  ctx.beginPath();
+  const heads = [];
+  for (let j = stride >> 1; j < m; j += stride) for (let i = stride >> 1; i < m; i += stride) {
+    const u = wind.u[j * m + i], v = wind.v[j * m + i], sp = Math.hypot(u, v);
+    if (sp < 1e-6) continue;
+    const L = Math.min(1.5, sp / 10) * 0.8 * b * stride, dx = u / sp, dy = v / sp;
+    const cx = (i + 0.5) * b, cy = (j + 0.5) * b;
+    if (mask[Math.floor(cy) * n + Math.floor(cx)]) continue;   // no arrow on the islands
+    const x0 = cx - dx * L / 2, y0 = cy - dy * L / 2, x1 = cx + dx * L / 2, y1 = cy + dy * L / 2;
+    ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+    heads.push([x1, y1, dx, dy, Math.min(0.32 * L, 1.4 * stride)]);
+  }
+  ctx.stroke();
+  ctx.beginPath();
+  for (const [x, y, dx, dy, h] of heads) {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - h * dx + 0.55 * h * dy, y - h * dy - 0.55 * h * dx);
+    ctx.lineTo(x - h * dx - 0.55 * h * dy, y - h * dy + 0.55 * h * dx);
+    ctx.closePath();
+  }
+  ctx.fill();
+}
+
+function drawBoat(b, px) {
+  const [x, y] = b.pos;
+  let [hx, hy] = b.heading || [0, 1];
+  const hn = Math.hypot(hx, hy);
+  if (hn < 1e-9) { hx = 0; hy = 1; } else { hx /= hn; hy /= hn; }
+  const L = Math.max(1.8, 11 * px), Wd = 0.5 * L;
+  ctx.globalAlpha = b.ghost ? 0.6 : 1;
+  ctx.fillStyle = b.color; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.2 * px;
+  ctx.beginPath();
+  ctx.moveTo(x + hx * L * 0.6, y + hy * L * 0.6);
+  ctx.lineTo(x - hx * L * 0.4 + hy * Wd, y - hy * L * 0.4 - hx * Wd);
+  ctx.lineTo(x - hx * L * 0.4 - hy * Wd, y - hy * L * 0.4 + hx * Wd);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+function windAt(wind, n, pos) {
+  const m = wind.n, b = n / m;
+  const i = Math.min(m - 1, Math.max(0, Math.floor(pos[0] / b))), j = Math.min(m - 1, Math.max(0, Math.floor(pos[1] / b)));
+  return [wind.u[j * m + i], wind.v[j * m + i]];
+}
+
+// a small sailboat: hull in the boat's colour, white sail on the leeward side, wake behind
+function drawSailboat(b, px, wind) {
+  const [x, y] = b.pos;
+  let [hx, hy] = b.heading || [0, 1];
+  const hn = Math.hypot(hx, hy), moving = hn > 0.05;
+  if (hn < 1e-9) { hx = 0; hy = 1; } else { hx /= hn; hy /= hn; }
+  const L = Math.max(3.2, 22 * px), W = 0.36 * L;
+  const P = (a, c) => [x + hx * a + hy * c, y + hy * a - hx * c];   // a: along the hull, c: to starboard
+  ctx.globalAlpha = b.ghost ? 0.55 : 1;
+  if (moving && !b.ghost) {                       // wake
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.55)"; ctx.lineWidth = 1.5 * px;
+    ctx.beginPath();
+    let p = P(-0.42 * L, 0.12 * L); ctx.moveTo(p[0], p[1]); p = P(-1.0 * L, 0.28 * L); ctx.lineTo(p[0], p[1]);
+    p = P(-0.42 * L, -0.12 * L); ctx.moveTo(p[0], p[1]); p = P(-1.0 * L, -0.28 * L); ctx.lineTo(p[0], p[1]);
+    ctx.stroke();
+  }
+  // hull
+  ctx.fillStyle = b.color; ctx.strokeStyle = "rgba(30, 20, 10, 0.8)"; ctx.lineWidth = 1 * px;
+  ctx.beginPath();
+  let p = P(0.6 * L, 0); ctx.moveTo(p[0], p[1]);
+  const c1 = P(0.25 * L, W * 0.62), e1 = P(-0.4 * L, W / 2);
+  ctx.quadraticCurveTo(c1[0], c1[1], e1[0], e1[1]);
+  p = P(-0.45 * L, 0.38 * W); ctx.lineTo(p[0], p[1]);
+  p = P(-0.45 * L, -0.38 * W); ctx.lineTo(p[0], p[1]);
+  const c2 = P(0.25 * L, -W * 0.62), e2 = P(-0.4 * L, -W / 2);
+  ctx.lineTo(e2[0], e2[1]);
+  ctx.quadraticCurveTo(c2[0], c2[1], P(0.6 * L, 0)[0], P(0.6 * L, 0)[1]);
+  ctx.fill(); ctx.stroke();
+  // sail: from the mast, swung towards where the wind blows (leeward), angled by the point of sail
+  const wn = Math.hypot(wind[0], wind[1]) || 1, wx = wind[0] / wn, wy = wind[1] / wn;
+  const side = (hx * wy - hy * wx) > 0 ? -1 : 1;  // starboard (+1) when the wind blows towards the right of the boat
+  const along = hx * wx + hy * wy;                // +1 downwind, -1 upwind
+  const angle = (0.35 + 0.55 * (along + 1) / 2) * side;   // radians off the centre line
+  const mast = P(0.15 * L, 0), boomLen = 0.72 * L;
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  const bx = -hx * ca + hy * sa, by = -hy * ca - hx * sa;  // boom direction (backwards, rotated to the side)
+  const clew = [mast[0] + bx * boomLen, mast[1] + by * boomLen];
+  let nx = by, ny = -bx;                          // the sail bellies downwind, perpendicular to the boom
+  if (nx * wx + ny * wy < 0) { nx = -nx; ny = -ny; }
+  const belly = [mast[0] + bx * boomLen * 0.45 + nx * 0.3 * L, mast[1] + by * boomLen * 0.45 + ny * 0.3 * L];
+  ctx.fillStyle = "rgba(255, 255, 255, 0.97)"; ctx.strokeStyle = "rgba(40, 40, 40, 0.9)"; ctx.lineWidth = 1 * px;
+  ctx.beginPath(); ctx.moveTo(mast[0], mast[1]); ctx.quadraticCurveTo(belly[0], belly[1], clew[0], clew[1]); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#3b2a1a"; ctx.beginPath(); ctx.arc(mast[0], mast[1], Math.max(0.15, 1.3 * px), 0, 2 * Math.PI); ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+// hover readout: cell, forbidden, wind
+let lastScene = null;
+canvas.addEventListener("mousemove", (e) => {
+  if (!lastScene) return;
+  const r = canvas.getBoundingClientRect(), n = lastScene.n;
+  const x = (e.clientX - r.left) / r.width * n, y = (1 - (e.clientY - r.top) / r.height) * n;
+  const i = Math.floor(x), j = Math.floor(y);
+  if (i < 0 || j < 0 || i >= n || j >= n) { $("hover").textContent = ""; return; }
+  let txt = `x ${x.toFixed(1)}, y ${y.toFixed(1)} · cell (${i}, ${j})`;
+  if (lastScene.mask[j * n + i]) txt += " · forbidden";
+  else if (lastScene.wind) {
+    const w = lastScene.wind, b = n / w.n, k = Math.floor(j / b) * w.n + Math.floor(i / b);
+    txt += ` · wind ${Math.hypot(w.u[k], w.v[k]).toFixed(1)} from ${compassFrom(w.u[k], w.v[k]).toFixed(0)}° (block mean)`;
+  }
+  const a = mouseAction(e);
+  if (a !== null) txt += ` · click: ${ACTION_ARROWS[a]} ${ACTION_NAMES[a]}`;
+  canvas.style.cursor = a !== null ? "crosshair" : "";
+  $("hover").textContent = txt;
+});
+canvas.addEventListener("mouseleave", () => { $("hover").textContent = ""; canvas.style.cursor = ""; });
+
+// steer with the mouse (or a finger): in "Sail it yourself", a click on the map sails one step towards the click,
+// along the closest of the 8 headings; a click on the boat stays. As with the keys, one click = one step.
+const BOAT_CLICK_PX = 14;   // a click this close to the boat (CSS pixels) is "stay"
+function mouseAction(e) {
+  if (tab !== "play" || !P.state || P.state.done || !lastScene) return null;
+  const r = canvas.getBoundingClientRect(), n = lastScene.n;
+  const x = (e.clientX - r.left) / r.width * n, y = (1 - (e.clientY - r.top) / r.height) * n;
+  const dx = x - P.state.position[0], dy = y - P.state.position[1];
+  if (Math.hypot(dx, dy) < Math.max(1.5, BOAT_CLICK_PX * n / r.width)) return 8;
+  const k = Math.round(Math.atan2(dx, dy) / (Math.PI / 4));   // 0 = north, clockwise: the order of the actions
+  return ((k % 8) + 8) % 8;
+}
+canvas.addEventListener("click", (e) => {
+  const a = mouseAction(e);
+  if (a !== null) { e.preventDefault(); onAction(a); }
+});
+
+// ================================================================================================ replay mode
+const R = { episodes: [], ep: null, t: 0, playing: false, lastFrame: null };
+
+function trailOf(boat, t, keep) {
+  const cur = boatAt(boat, t);
+  if (keep === 0) return [cur.pos];
+  const k = Math.min(cur.k, boat.trajectory.length - 1);
+  const first = keep === Infinity ? 0 : Math.max(0, Math.ceil(t - keep));
+  const pts = boat.trajectory.slice(Math.min(first, k), k + 1);
+  pts.push(cur.pos);
+  return pts;
+}
+
+function replayScene() {
+  const ep = R.ep;
+  if (!ep) return null;
+  const f = frameAt(ep.frames, R.t), trail = $("opt-trail").value;
+  const keep = trail === "all" ? Infinity : Number(trail);
+  const boats = ep.boats.filter(b => b.visible).map(b => {
+    const st = boatAt(b, R.t);
+    return { color: b.color, pos: st.pos, heading: st.heading, trail: trailOf(b, R.t, keep) };
+  });
+  const arrived = ep.boats.filter(b => b.visible && b.arrived && R.t >= b.tEnd).length, shown = ep.boats.filter(b => b.visible).length;
+  const hud = [`Step ${Math.floor(R.t + 1e-9)}`, arrived ? `${arrived} of ${shown} arrived` : ""];
+  return { n: ep.n, mask: ep.mask, wind: { n: ep.windN, u: f.u, v: f.v }, goal: ep.rep.goal, goalRadius: ep.rep.goal_radius,
+           start: ep.rep.start, boats, showWind: $("opt-wind").checked, hud };
+}
+
+function renderReplay() {
+  const sc = replayScene();
+  if (!sc) { drawEmpty(); return; }
+  lastScene = sc;
+  drawScene(sc);
+  $("slider").value = R.t;
+  const ep = R.ep;
+  $("time-label").textContent = `step ${R.t.toFixed(R.t % 1 ? 1 : 0)} / ${fmt(ep.T, ep.T % 1 ? 2 : 0)}`;
+  const rows = $("boats").tBodies[0].rows;
+  ep.boats.forEach((b, k) => {
+    if (!rows[k]) return;
+    const st = boatAt(b, R.t);
+    const done = R.t >= b.tEnd;
+    rows[k].cells[5].textContent = done ? (b.arrived ? "arrived" : "–") : st.speed.toFixed(2);
+  });
+}
+
+function drawEmpty() {
+  resizeCanvas();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  lastScene = null;
+}
+
+function selectEpisode(k) {
+  R.ep = R.episodes[k];
+  R.t = 0; setPlaying(false);
+  const ep = R.ep, rep = ep.rep;
+  $("episode").value = String(k);
+  $("drop").classList.add("hidden");
+  $("slider").max = ep.T;
+  $("episode-info").innerHTML = `Seed <b>${rep.seed}</b> · regime ${escapeHtml(rep.regime)}` +
+    (rep.static_wind ? " · static wind" : "") + ` · ${ep.frames.length} wind frame${ep.frames.length > 1 ? "s" : ""}` +
+    ` · package ${escapeHtml(rep.package_version)}`;
+  const tb = $("boats").tBodies[0];
+  tb.innerHTML = "";
+  ep.boats.forEach((b, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><input type="checkbox" ${b.visible ? "checked" : ""} aria-label="show ${escapeHtml(b.name)}"></td>` +
+      `<td><span class="swatch" style="background:${b.color}"></span> ${escapeHtml(b.name)}</td>` +
+      `<td class="num">${fmt(b.score, 2)}</td><td class="num">${b.arrived ? fmt(b.arrival_time, 2) : "–"}</td>` +
+      `<td class="num">${b.crashes}</td><td class="num"></td>`;
+    tr.querySelector("input").addEventListener("change", (e) => { b.visible = e.target.checked; renderReplay(); });
+    tb.appendChild(tr);
+  });
+  $("subtitle").textContent = `seed ${rep.seed}`;
+  renderReplay();
+}
+
+function refreshEpisodeList() {
+  const sel = $("episode");
+  sel.innerHTML = "";
+  R.episodes.forEach((ep, k) => {
+    const o = document.createElement("option");
+    o.value = String(k);
+    o.textContent = `seed ${ep.rep.seed} · ${ep.boats.map(b => b.name).join(", ")} (${ep.filename})`;
+    sel.appendChild(o);
+  });
+  $("episode-row").classList.toggle("hidden", R.episodes.length < 2);
+}
+
+function addEpisode(rep, filename) {
+  const ep = prepareEpisode(rep, filename);
+  R.episodes.push(ep);
+  refreshEpisodeList();
+  selectEpisode(R.episodes.length - 1);
+  return ep;
+}
+
+async function loadFiles(files) {
+  for (const f of files) {
+    try { addEpisode(JSON.parse(await f.text()), f.name); }
+    catch (err) { alert(`Could not read ${f.name}: ${err.message}`); }
+  }
+}
+
+function setPlaying(on) {
+  R.playing = on && !!R.ep;
+  $("btn-play").textContent = R.playing ? "⏸ Pause" : "▶ Play";
+  R.lastFrame = null;
+  if (R.playing) {
+    if (R.t >= R.ep.T) R.t = 0;
+    requestAnimationFrame(tick);
+  }
+}
+function tick(ts) {
+  if (!R.playing) return;
+  if (R.lastFrame !== null) {
+    R.t = Math.min(R.ep.T, R.t + (ts - R.lastFrame) / 1000 * Number($("speed").value));
+  }
+  R.lastFrame = ts;
+  renderReplay();
+  if (R.t >= R.ep.T) { setPlaying(false); return; }
+  requestAnimationFrame(tick);
+}
+function stepBy(d) {
+  if (!R.ep) return;
+  setPlaying(false);
+  R.t = Math.max(0, Math.min(R.ep.T, d > 0 ? Math.floor(R.t + 1e-9) + 1 : Math.ceil(R.t - 1e-9) - 1));
+  renderReplay();
+}
+
+$("file").addEventListener("change", (e) => loadFiles(e.target.files));
+$("episode").addEventListener("change", (e) => selectEpisode(Number(e.target.value)));
+$("btn-play").addEventListener("click", () => setPlaying(!R.playing));
+$("btn-back").addEventListener("click", () => stepBy(-1));
+$("btn-fwd").addEventListener("click", () => stepBy(1));
+$("btn-start").addEventListener("click", () => { setPlaying(false); R.t = 0; renderReplay(); });
+$("slider").addEventListener("input", (e) => { setPlaying(false); R.t = Number(e.target.value); renderReplay(); });
+$("opt-wind").addEventListener("change", () => render());
+$("opt-trail").addEventListener("change", () => render());
+const mapbox = $("mapbox");
+mapbox.addEventListener("dragover", (e) => { e.preventDefault(); mapbox.classList.add("dragging"); });
+mapbox.addEventListener("dragleave", () => mapbox.classList.remove("dragging"));
+mapbox.addEventListener("drop", (e) => { e.preventDefault(); mapbox.classList.remove("dragging");
+  setTab("replay"); loadFiles(e.dataTransfer.files); });
+
+// ================================================================================================ play mode (Pyodide)
+const P = { py: null, loading: null, game: null, state: null, action: 8, autoTimer: null, mask: null, maskRuns: null };
+
+const PLAY_PY = `
+import json
+import numpy as np
+from sailing_challenge import SailingEnv, episode_score
+from sailing_challenge.replay import build_replay, downsample_wind, encode_mask
+from sailing_challenge.safety import next_step
+
+def _regime(regime):
+    return "train" if regime == "train" else json.loads(regime)
+
+def run_agents(seed, static_wind, regime="train"):
+    """Race the embedded agents (module demo_agents, DEMO_AGENTS) on one scenario; the replay as JSON."""
+    import copy
+    from sailing_challenge import run_episode
+    import demo_agents
+    reg = _regime(regime)
+    results = {name: run_episode(cls(), int(seed), regime=copy.deepcopy(reg), static_wind=bool(static_wind), record=True)
+               for name, cls in demo_agents.DEMO_AGENTS.items()}
+    return json.dumps(build_replay(results, regime=reg, static_wind=bool(static_wind), allow_other_regimes=True),
+                      separators=(",", ":"))
+
+class Game:
+    def __init__(self, seed, static_wind, regime="train"):
+        self.seed, self.static_wind, self.regime = int(seed), bool(static_wind), _regime(regime)
+        self.env = SailingEnv(self.regime, static_wind=self.static_wind)
+        self.obs, info = self.env.reset(seed=self.seed)
+        self.env_info = info["env_info"]
+        self.trajectory = [self.obs["position"].tolist()]
+        self.actions = []
+        self.done, self.event = False, None
+
+    def actions_json(self):
+        return json.dumps(self.actions)
+
+    def mask(self):
+        return json.dumps(encode_mask(self.env.island_mask))
+
+    def step(self, action):
+        if not self.done:
+            self.obs, _, terminated, truncated, info = self.env.step(int(action))
+            self.actions.append(int(action))
+            self.trajectory.append(self.obs["position"].tolist())
+            self.event, self.done = info["event"], terminated or truncated
+        return self.state()
+
+    def state(self):
+        o, env = self.obs, self.env
+        w = downsample_wind(o["wind_field"], 32)
+        preview = []
+        if not self.done:
+            for a in range(9):
+                tr = next_step(o, a, self.env_info)
+                preview.append({"a": a, "event": tr.event, "pos": tr.position.tolist()})
+        lw = o["local_wind"]
+        return json.dumps({
+            "step": int(o["step"]), "position": o["position"].tolist(), "velocity": o["velocity"].tolist(),
+            "local_wind": [float(lw[0]), float(lw[1])], "local_wind_speed": float(o["local_wind_speed"]),
+            "local_wind_from": float(o["local_wind_from"]),
+            "wind": {"n": 32, "u": np.round(w[..., 0], 2).ravel().tolist(), "v": np.round(w[..., 1], 2).ravel().tolist()},
+            "preview": preview, "done": self.done, "event": self.event,
+            "arrival_time": env.arrival_time, "score": episode_score(env.arrival_time) if self.done else None,
+            "crashes": env.n_crashes, "trajectory": self.trajectory, "max_steps": env.max_steps,
+            "goal": list(self.env_info["goal"]), "goal_radius": self.env_info["goal_radius"],
+            "start": list(self.env_info["start"]), "grid_size": self.env_info["grid_size"]})
+
+    def replay(self, name):
+        env = self.env
+        result = {"seed": self.seed, "arrived": env.arrival_time is not None, "arrival_time": env.arrival_time,
+                  "score": episode_score(env.arrival_time), "steps": env.t, "crashes": env.n_crashes,
+                  "invalid_actions": env.n_invalid_actions, "act_seconds": 0.0, "trajectory": self.trajectory}
+        return json.dumps(build_replay([result], names=[name], regime=self.regime, static_wind=self.static_wind,
+                                       allow_other_regimes=True), separators=(",", ":"))
+`;
+
+function setStatus(html, isError) {
+  const el = $("py-status");
+  el.innerHTML = html;
+  el.classList.toggle("error", !!isError);
+  const o = document.getElementById("overlay-status");
+  if (o) o.innerHTML = html;
+}
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src; s.onload = resolve; s.onerror = () => reject(new Error(`could not load ${src}`));
+    document.head.appendChild(s);
+  });
+}
+
+async function fetchText(url) {
+  const r = await fetch(url, { cache: "no-cache" });
+  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  return r.text();
+}
+
+// Modules imported (relatively) by a module of the package, as paths relative to the package root, without ".py".
+function relativeImports(source, path) {
+  const dir = path.split("/").slice(0, -1);             // package of this module
+  const out = [];
+  const re = /^[ \t]*from[ \t]+(\.+)([\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)/gm;
+  let m;
+  while ((m = re.exec(source))) {
+    const up = m[1].length - 1, base = dir.slice(0, dir.length - up);
+    if (m[2]) out.push({ mod: [...base, ...m[2].split(".")].join("/"), optional: false });
+    else for (const name of m[3].replace(/[()]/g, "").split(",")) {   // "from . import a, b": maybe submodules
+      const nm = name.trim().split(/\s+/)[0];
+      if (nm) out.push({ mod: [...base, nm].join("/"), optional: true });
+    }
+  }
+  return out;
+}
+
+// Fetch the package (following its relative imports from __init__.py) into the Pyodide file system.
+async function installPackage(py) {
+  const root = "/home/pyodide/pkg/sailing_challenge/";
+  const files = new Map(), seen = new Set();
+  async function fetchModule(mod, optional) {
+    if (seen.has(mod)) return;
+    seen.add(mod);
+    const candidates = mod ? [mod + ".py", mod + "/__init__.py"] : ["__init__.py"];
+    let rel = null, text = null;
+    for (const c of candidates) {
+      try { text = await fetchText(PKG_URL + c); rel = c; break; }
+      catch (err) { if (c === candidates[candidates.length - 1] && !optional) throw err; }
+    }
+    if (rel === null) return;                            // "from . import name" where name is not a module
+    files.set(rel, text);
+    for (const dep of relativeImports(text, rel)) await fetchModule(dep.mod, dep.optional);
+  }
+  if (EMBED && EMBED.files) for (const [rel, text] of Object.entries(EMBED.files)) files.set(rel, text);
+  else {
+    await fetchModule("", false);
+    for (const rel of PKG_DATA_FILES) files.set(rel, await fetchText(PKG_URL + rel));
+  }
+  for (const [rel, text] of files) {
+    const full = root + rel;
+    py.FS.mkdirTree(full.slice(0, full.lastIndexOf("/")));
+    py.FS.writeFile(full, text);
+  }
+  if (EMBED && EMBED.agents) py.FS.writeFile("/home/pyodide/pkg/demo_agents.py", EMBED.agents.module);
+  py.runPython("import sys\nif '/home/pyodide/pkg' not in sys.path: sys.path.insert(0, '/home/pyodide/pkg')");
+  return files.size;
+}
+
+async function ensurePython() {
+  if (P.py) return P.py;
+  if (!P.loading) P.loading = (async () => {
+    setStatus("Loading Python (Pyodide, about 10 MB the first time)…");
+    if (!window.loadPyodide) await loadScript(PYODIDE_URL + "pyodide.js");
+    const py = await loadPyodide({ indexURL: PYODIDE_URL });
+    setStatus("Loading NumPy…");
+    await py.loadPackage("numpy");
+    setStatus("Loading the sailing_challenge package…");
+    let n;
+    try { n = await installPackage(py); }
+    catch (err) {
+      throw new Error(`could not fetch the package from <code>${escapeHtml(PKG_URL)}</code> (${escapeHtml(err.message)}).` +
+        (location.protocol === "file:" ? " Opened from the file system: this mode needs a web server. In the folder of the" +
+          " repository, run <code>python -m http.server 8000</code> and open <code>http://localhost:8000/replay/</code>." : ""));
+    }
+    py.runPython(PLAY_PY);
+    const version = py.runPython("import sailing_challenge; sailing_challenge.__version__");
+    P.py = py;
+    setStatus(`Ready: sailing_challenge ${escapeHtml(version)} (${n} files), Python ${escapeHtml(py.runPython("import sys; sys.version.split()[0]"))}.`);
+    return py;
+  })();
+  try { return await P.loading; }
+  catch (err) { P.loading = null; setStatus("Error: " + err.message, true); throw err; }
+}
+
+async function newGame() {
+  const seed = Math.max(0, Math.floor(Number($("play-seed").value) || 0));
+  const st = $("play-static").checked;
+  $("btn-new").disabled = true;
+  try {
+    const py = await ensurePython();
+    if (P.game) P.game.destroy();
+    const sc = currentScenario();
+    P.regime = sc ? sc.regime : "train";
+    P.regimeName = typeof P.regime === "string" ? P.regime : (P.regime.name || "custom");
+    P.game = py.globals.get("Game")(seed, st, typeof P.regime === "string" ? P.regime : JSON.stringify(P.regime));
+    P.maskRuns = JSON.parse(P.game.mask());
+    P.state = JSON.parse(P.game.state());
+    P.mask = decodeMask(P.maskRuns, P.state.grid_size);
+    P.seed = seed; P.staticWind = st; P.recorded = false;
+    $("btn-new").textContent = "New race";
+    renderPlay();
+  } catch (err) { console.error(err); }
+  finally { $("btn-new").disabled = false; }
+}
+
+function doAction(a) {
+  if (!P.game || P.state.done) return;
+  P.state = JSON.parse(P.game.step(a));
+  renderPlay();
+  if (P.state.done) stopAuto();
+}
+
+function ghostEpisode() {
+  if (!$("opt-ghosts").checked || !P.state) return null;
+  return R.episodes.find(ep => ep.rep.seed === P.seed && ep.rep.static_wind === P.staticWind && ep.rep.regime === P.regimeName) || null;
+}
+
+function renderPlay() {
+  updateKeypad();
+  const S = P.state;
+  if (!S) {   // before the first race: the map of the replay shown in the viewer, if any
+    const sc = R.ep ? replayScene() : null;
+    if (sc) { sc.boats = []; sc.hud = ["Step 0", ""]; lastScene = sc; drawScene(sc); } else drawEmpty();
+    $("play-info").innerHTML = ""; return;
+  }
+  const boats = [];
+  const ghost = ghostEpisode();
+  if (ghost) for (const b of ghost.boats) {
+    if (!b.visible || b.hidden_route) continue;   // hidden_route: only the time of this boat is shown (e.g. the oracle)
+    const st = boatAt(b, S.step);
+    boats.push({ color: b.color, pos: st.pos, heading: st.heading, trail: trailOf(b, S.step, Infinity), ghost: true });
+  }
+  const tr = S.trajectory, k = tr.length - 1;
+  const heading = Math.hypot(S.velocity[0], S.velocity[1]) > 1e-9 ? S.velocity : (k > 0 ? [tr[k][0] - tr[k - 1][0], tr[k][1] - tr[k - 1][1]] : [0, 1]);
+  boats.push({ color: PLAYER_COLOR, pos: S.position, heading, trail: tr });
+  const sc = { n: S.grid_size, mask: P.mask, wind: S.wind, goal: S.goal, goalRadius: S.goal_radius, start: S.start,
+               boats, showWind: $("opt-wind").checked,
+               preview: $("opt-preview").checked && !S.done ? S.preview : null, from: S.position,
+               hud: [`Step ${S.step}`, S.done ? (S.arrival_time !== null ? `Arrived at ${S.arrival_time.toFixed(1)} · score ${S.score.toFixed(1)}`
+                                                                        : `Time is up · score 0`)
+                                             : `Score if you finish now: ${(100 * Math.pow(0.995, S.step)).toFixed(1)}`] };
+  lastScene = sc;
+  drawScene(sc);
+  const speed = Math.hypot(S.velocity[0], S.velocity[1]);
+  let result = "racing";
+  if (S.done) result = S.arrival_time !== null ? `arrived at ${S.arrival_time.toFixed(2)} · score ${S.score.toFixed(2)}`
+                                               : `time is up (${S.max_steps} steps) · score 0`;
+  const rows = [
+    ...(GAME ? [] : [["Seed", `${P.seed}${P.staticWind ? " (static wind)" : ""}${P.regimeName !== "train" ? ` · ${escapeHtml(P.regimeName)} wind` : ""}`]]),
+    ["Step", `${S.step} / ${S.max_steps}`],
+    ...(GAME ? [] : [["Position", `x ${S.position[0].toFixed(2)}, y ${S.position[1].toFixed(2)}`]]),
+    ["Speed", `${speed.toFixed(2)} cells/step`],
+    ["Local wind", `${S.local_wind_speed.toFixed(1)} from ${S.local_wind_from.toFixed(0)}°`],
+    ["Last step", S.event ? (S.event === "crash" ? `<span style="color:var(--bad)">crash</span>` : S.event) : "–"],
+    ["Crashes", String(S.crashes)],
+    ["Race", result],
+  ];
+  const shownGhosts = ghost ? ghost.boats.filter(b => b.visible && !b.hidden_route) : [];
+  if (shownGhosts.length && !GAME) rows.push(["Opponents", shownGhosts.map(b => `<span class="swatch" style="background:${b.color}"></span> ${escapeHtml(b.name)}` +
+    (b.arrived ? ` ${b.arrival_time.toFixed(1)}` : "")).join(" &nbsp; ")]);
+  $("play-info").innerHTML = rows.map(([a, b]) => `<div>${a}</div><div>${b}</div>`).join("");
+  $("subtitle").textContent = GAME ? "" : `seed ${P.seed} · step ${S.step}`;
+  if (GAME) gameOverlay();
+}
+
+function buildKeypad() {
+  const kp = $("keypad");
+  KEYPAD_ORDER.forEach((a, k) => {
+    const b = document.createElement("button");
+    b.dataset.action = a;
+    b.innerHTML = `<span>${ACTION_ARROWS[a]} ${ACTION_NAMES[a]}</span><span class="k"></span>`;
+    b.title = `${ACTION_NAMES[a]} (action ${a})`;
+    b.addEventListener("click", () => onAction(a));
+    kp.appendChild(b);
+  });
+  // the layout: the viewer's choice if any, else the keyboard the browser reports (Chrome), else the language
+  let stored = null;
+  try { stored = localStorage.getItem("sailing-keyboard"); } catch (e) {}
+  if (stored in LAYOUT_KEYS) setLayout(stored, false);
+  else {
+    setLayout(KEY_LAYOUT, false);
+    if (navigator.keyboard && navigator.keyboard.getLayoutMap) {
+      navigator.keyboard.getLayoutMap().then(map => {
+        const q = (map.get("KeyQ") || "").toLowerCase();
+        if (q === "a") setLayout("azerty", false); else if (q === "q") setLayout("qwerty", false);
+      }).catch(() => {});
+    }
+  }
+  $("kb-qwerty").addEventListener("click", () => setLayout("qwerty", true));
+  $("kb-azerty").addEventListener("click", () => setLayout("azerty", true));
+}
+function setLayout(layout, remember) {
+  KEY_LAYOUT = layout;
+  const letters = LAYOUT_KEYS[layout].toUpperCase().split("");
+  $("keypad").querySelectorAll(".k").forEach((el, k) => { el.textContent = letters[k]; });
+  $("keys-label").textContent = `${letters.slice(0, 3).join(" ")} / ${letters.slice(3, 6).join(" ")} / ${letters.slice(6).join(" ")}`;
+  $("kb-qwerty").setAttribute("aria-pressed", String(layout === "qwerty"));
+  $("kb-azerty").setAttribute("aria-pressed", String(layout === "azerty"));
+  if (remember) { try { localStorage.setItem("sailing-keyboard", layout); } catch (e) {} }
+}
+function updateKeypad() {
+  const auto = $("opt-auto").checked;
+  $("keypad").querySelectorAll("button").forEach(b => {
+    b.disabled = !P.state || P.state.done;
+    b.classList.toggle("current", auto && Number(b.dataset.action) === P.action);
+  });
+}
+function onAction(a) {
+  P.action = a;
+  if ($("opt-auto").checked) { startAuto(); updateKeypad(); }
+  else doAction(a);
+}
+function startAuto() {
+  stopAuto();
+  if (!P.state || P.state.done) return;
+  P.autoTimer = setInterval(() => doAction(P.action), 1000 / Number($("auto-speed").value));
+}
+function stopAuto() { if (P.autoTimer) clearInterval(P.autoTimer); P.autoTimer = null; }
+
+$("btn-new").addEventListener("click", () => { stopAuto(); newGame(); });
+function restart() {
+  if (P.seed === undefined) return;
+  stopAuto(); $("play-seed").value = P.seed; $("play-static").checked = P.staticWind; newGame();
+}
+$("btn-undo").addEventListener("click", restart);
+$("opt-preview").addEventListener("change", renderPlay);
+$("opt-ghosts").addEventListener("change", renderPlay);
+$("opt-auto").addEventListener("change", (e) => { if (!e.target.checked) stopAuto(); updateKeypad(); });
+$("auto-speed").addEventListener("change", () => { if (P.autoTimer) startAuto(); });
+
+function myReplay() {
+  if (!P.game) return null;
+  return JSON.parse(P.game.replay("you"));
+}
+$("btn-download").addEventListener("click", () => {
+  const rep = myReplay();
+  if (!rep) return;
+  const blob = new Blob([JSON.stringify(rep)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `replay_seed${rep.seed}_you.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+$("btn-to-replay").addEventListener("click", () => {
+  const rep = myReplay();
+  if (!rep) return;
+  const ep = R.episodes.find(e => e.rep.seed === rep.seed && e.rep.static_wind === rep.static_wind && e.rep.regime === rep.regime);
+  if (ep) {
+    // same episode: add the boat; keep the wind that covers the longest race (the wind is the same on a seed)
+    if (rep.boats[0].steps > Math.max(...ep.boats.map(b => b.steps))) {
+      const scale = rep.wind.scale;
+      ep.frames = rep.wind.frames.map(f => ({ t: f.t, u: Float32Array.from(f.u, x => x / scale), v: Float32Array.from(f.v, x => x / scale) }));
+      ep.rep.wind = rep.wind;
+    }
+    ep.rep.boats.push(rep.boats[0]);
+    addBoat(ep, rep.boats[0], PLAYER_COLOR);
+    refreshEpisodeList();
+    setTab("replay");
+    selectEpisode(R.episodes.indexOf(ep));
+  } else {
+    setTab("replay");
+    const e2 = addEpisode(rep, "your race");
+    e2.boats[0].color = PLAYER_COLOR;
+    selectEpisode(R.episodes.indexOf(e2));
+  }
+});
+
+// ================================================================================================ demo: scenarios, agents
+function currentScenario() {
+  if (!EMBED || !EMBED.scenarios) return null;
+  const k = Number($("play-scenario").value);
+  return k >= 0 ? EMBED.scenarios[k] : null;
+}
+function applyScenario() {
+  const sc = currentScenario();
+  const custom = !sc;
+  $("play-seed").disabled = !custom; $("play-static").disabled = !custom;
+  if (sc) { $("play-seed").value = sc.seed; $("play-static").checked = !!sc.static_wind; }
+  $("play-regime-note").innerHTML = sc ? (sc.note || "") : "Training regime. Seeds 1 to 20 are the fixed training seeds.";
+  if (GAME && sc) { $("scenario-note").innerHTML = sc.note || ""; renderBoard(); }
+  if (sc) {   // show the replay of this scenario in the viewer, if there is one
+    const name = typeof sc.regime === "string" ? sc.regime : (sc.regime.name || "custom");
+    const k = R.episodes.findIndex(ep => ep.rep.seed === sc.seed && ep.rep.static_wind === !!sc.static_wind && ep.rep.regime === name);
+    if (k >= 0 && R.ep !== R.episodes[k]) { selectEpisode(k); if (tab === "play") renderPlay(); }
+  }
+}
+function setupDemo() {
+  if (!EMBED) return;
+  if (EMBED.intro) { $("intro").innerHTML = EMBED.intro; $("intro").classList.remove("hidden"); }
+  if (EMBED.scenarios) {
+    const sel = $("play-scenario");
+    EMBED.scenarios.forEach((sc, k) => { const o = document.createElement("option"); o.value = String(k); o.textContent = sc.label; sel.appendChild(o); });
+    if (!GAME) { const o = document.createElement("option"); o.value = "-1"; o.textContent = "Training regime, any seed"; sel.appendChild(o); }
+    $("scenario-row").classList.remove("hidden");
+    sel.addEventListener("change", () => { applyScenario(); stopAuto(); newGame(); });
+    applyScenario();
+  }
+  if (EMBED.agents) {
+    $("agents-row").classList.remove("hidden");
+    $("btn-agents").textContent = `Add the agents' boats (${EMBED.agents.names.join(", ")})`;
+  }
+  for (const rep of EMBED.replays || []) addEpisode(rep, rep.label || `seed ${rep.seed}`);
+  if (R.episodes.length) selectEpisode(0);
+}
+$("btn-agents").addEventListener("click", async () => {
+  if (!P.game) await newGame();
+  if (!P.game) return;
+  $("btn-agents").disabled = true; $("agents-status").textContent = "running…";
+  try {
+    const py = await ensurePython();
+    await new Promise(r => setTimeout(r, 30));   // let the status show
+    const regime = typeof P.regime === "string" ? P.regime : JSON.stringify(P.regime);
+    const rep = JSON.parse(py.globals.get("run_agents")(P.seed, P.staticWind, regime));
+    const old = R.episodes.find(ep => ep.rep.seed === rep.seed && ep.rep.static_wind === rep.static_wind && ep.rep.regime === rep.regime);
+    if (!old) addEpisode(rep, `seed ${rep.seed}`);
+    $("agents-status").textContent = rep.boats.map(b => `${b.name} ${b.score.toFixed(1)}`).join(" · ");
+    setTab("play");
+  } catch (err) { console.error(err); $("agents-status").textContent = "error: " + err.message; }
+  finally { $("btn-agents").disabled = false; }
+});
+
+// ================================================================================================ game mode
+function setupGame() {
+  document.body.classList.add("game");
+  document.title = EMBED.title || "Sailing game";
+  // the map alone on the left, as big as the window; on the right: title, keypad, how to play, opponents, boat
+  const aside = document.querySelector("aside"), title = document.createElement("div");
+  title.id = "game-title"; title.textContent = EMBED.title || "Sailing challenge";
+  // order of the column: title, scenario, keypad, leaderboard, how to play, opponents, boat
+  aside.insertBefore($("game-board"), aside.firstChild);
+  aside.insertBefore($("play-controls"), aside.firstChild);
+  aside.insertBefore($("game-scenario"), aside.firstChild);
+  aside.insertBefore(title, aside.firstChild);
+  $("game-scenario").insertBefore($("scenario-row"), $("scenario-note"));
+  $("game-scenario").querySelector("h2").remove();
+  $("intro").before($("game-board"));
+  $("keys-hint").appendChild($("opt-preview").closest(".row"));   // next to the letters, to keep the card short
+  // opponents: the same names in every scenario, unticked at the start; the boats whose route is hidden are not listed
+  for (const e of R.episodes) for (const b of e.boats) b.visible = false;
+  const ep = R.episodes[0], list = $("opponents-list");
+  if (ep) ep.boats.filter(b => !b.hidden_route).forEach(b => {
+    const row = document.createElement("div");
+    row.className = "row";
+    const desc = (EMBED.opponents || {})[b.name];
+    row.innerHTML = `<label><input type="checkbox"> <span class="swatch" style="background:${b.color}"></span> <b>${escapeHtml(b.name)}</b></label>` +
+      (desc ? `<span class="muted">${escapeHtml(desc)}</span>` : "");
+    row.querySelector("input").addEventListener("change", (e) => {
+      for (const ep2 of R.episodes) for (const b2 of ep2.boats) if (b2.name === b.name) b2.visible = e.target.checked;
+      renderPlay(); e.target.blur();
+    });
+    list.appendChild(row);
+  });
+  // leaderboard: the player's name (kept in the browser), the two tabs, the global leaderboard if there is one
+  try { const nm = localStorage.getItem("sailing-game-player"); if (nm) $("board-name").value = nm; } catch (e) {}
+  $("board-name").addEventListener("change", () => { setPlayerName($("board-name").value); renderBoard(); });
+  $("board-name").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
+  $("board-tab-race").addEventListener("click", () => { boardTab = "race"; renderBoard(); });
+  $("board-tab-overall").addEventListener("click", () => { boardTab = "overall"; renderBoard(); });
+  $("board-clear").addEventListener("click", () => {
+    const sc = currentScenario();
+    if (!sc || !confirm(`Clear the leaderboard of “${sc.label}” in this browser?`)) return;
+    const b = loadLocal(); delete b[boardKey(sc)]; saveLocal(b); renderBoard();
+  });
+  if (GLOBAL_URL) { fetchGlobal(); setInterval(fetchGlobal, 90000); }
+  applyScenario();
+  setTab("play");
+  showOverlay(`<div class="box"><h3>Loading…</h3><div id="overlay-status">Starting Python in your browser (the first time: about 10 s).</div></div>`);
+  newGame().then(() => { if (P.state) hideOverlay(); });
+}
+function showOverlay(html) { const o = $("overlay"); o.innerHTML = html; o.classList.remove("hidden"); }
+function hideOverlay() { $("overlay").classList.add("hidden"); }
+// ------------------------------------------------------------------ leaderboards
+// Two tabs: "This race" (the best time of every player on the race) and "Overall" (the mean, over the races, of the
+// best score of every player; 0 for a race not finished). Global when the game has a leaderboard URL (a small web app
+// that stores the races) and it answers; otherwise kept in this browser. Players are told apart
+// by their name, without case.
+const BOARD_KEY = "sailing-game-leaderboard-v2", BOARD_SHOWN = 8, BOARD_KEPT = 50;
+const GLOBAL_URL = (EMBED && EMBED.leaderboard_url) || null;
+const G = { boards: null, status: GLOBAL_URL ? "loading" : "off" };
+let boardTab = "race";
+function boardKey(sc) {   // "regime|seed|static", the key of a race (the same for the global leaderboard)
+  return [typeof sc.regime === "string" ? sc.regime : (sc.regime.name || "custom"), sc.seed, sc.static_wind ? 1 : 0].join("|");
+}
+function loadLocal() { try { return JSON.parse(localStorage.getItem(BOARD_KEY)) || {}; } catch (e) { return {}; } }
+function saveLocal(board) { try { localStorage.setItem(BOARD_KEY, JSON.stringify(board)); } catch (e) {} }
+function saveLocalRun(sc, run) {
+  const board = loadLocal(), k = boardKey(sc);
+  board[k] = (board[k] || []).concat([run]).sort((a, b) => a.t - b.t).slice(0, BOARD_KEPT);
+  saveLocal(board);
+}
+function bestPerName(runs) {   // the best time of every name (without case), sorted
+  const best = {};
+  for (const r of runs) { const k = String(r.name).toLowerCase(); if (!best[k] || r.t < best[k].t) best[k] = r; }
+  return Object.values(best).sort((a, b) => a.t - b.t);
+}
+function globalOn() { return G.status === "ok" && !!G.boards; }
+function boardOf(sc) {
+  return globalOn() ? (G.boards[boardKey(sc)] || []) : bestPerName(loadLocal()[boardKey(sc)] || []);
+}
+function overallBoard() {
+  const n = EMBED.scenarios.length, per = {};
+  EMBED.scenarios.forEach((sc, i) => {
+    for (const e of boardOf(sc)) {
+      const k = e.name.toLowerCase();
+      per[k] = per[k] || { name: e.name, scores: new Array(n).fill(0), races: 0 };
+      per[k].scores[i] = e.score; per[k].races++;
+    }
+  });
+  return Object.values(per).map(p => ({ name: p.name, races: p.races, mean: p.scores.reduce((a, b) => a + b, 0) / n }))
+    .sort((a, b) => b.mean - a.mean);
+}
+async function fetchGlobal() {
+  if (!GLOBAL_URL) return;
+  try {
+    const r = await fetch(GLOBAL_URL, { cache: "no-store" });
+    const d = await r.json();
+    if (!d || typeof d.boards !== "object") throw new Error("unexpected answer");
+    G.boards = d.boards; G.status = "ok";
+  } catch (e) { if (!G.boards) G.status = "error"; console.warn("global leaderboard:", e); }
+  renderBoard();
+}
+async function submitGlobal(run) {   // null if saved, else an error message
+  try {
+    const r = await fetch(GLOBAL_URL, { method: "POST", body: JSON.stringify(run) });   // text/plain: no preflight
+    const d = await r.json();
+    if (!d || !d.ok) return (d && d.error) || "refused";
+    G.boards = d.boards; G.status = "ok"; renderBoard();
+    return null;
+  } catch (e) { return "the global leaderboard cannot be reached"; }
+}
+function playerName() { return ($("board-name").value || "").trim().slice(0, 20); }
+function setPlayerName(name) {
+  $("board-name").value = name.trim().slice(0, 20);
+  try { localStorage.setItem("sailing-game-player", $("board-name").value); } catch (e) {}
+}
+function scenarioEpisode(sc) {
+  const name = typeof sc.regime === "string" ? sc.regime : (sc.regime.name || "custom");
+  return R.episodes.find(ep => ep.rep.seed === sc.seed && ep.rep.static_wind === !!sc.static_wind && ep.rep.regime === name) || null;
+}
+function renderBoard() {
+  const sc = currentScenario();
+  if (!sc) return;
+  $("board-tab-race").setAttribute("aria-pressed", String(boardTab === "race"));
+  $("board-tab-overall").setAttribute("aria-pressed", String(boardTab === "overall"));
+  const me = playerName().toLowerCase();
+  const rank = (i) => i === 0 ? "👑" : `${i + 1}.`;
+  const line = (cells, mine) => `<tr class="${mine ? "new" : ""}">` + cells.map((c, j) => `<td${j >= 2 ? ' class="num"' : ""}>${c}</td>`).join("") + "</tr>";
+  let html;
+  if (boardTab === "race") {
+    $("board-title").textContent = sc.label;
+    const list = boardOf(sc);
+    html = list.length
+      ? list.slice(0, BOARD_SHOWN).map((e, i) => line([rank(i), escapeHtml(e.name), `${e.t.toFixed(1)} steps`, e.score.toFixed(1)], e.name.toLowerCase() === me)).join("")
+      : `<tr><td class="muted">No race yet: reach the lighthouse to appear here.</td></tr>`;
+    const ep = scenarioEpisode(sc), oracle = ep && ep.boats.find(b => b.reference);
+    $("board-reference").textContent = oracle && oracle.arrived ? `Best possible (the Oracle knows the future wind): ${oracle.arrival_time.toFixed(1)} steps` : "";
+  } else {
+    $("board-title").textContent = `Mean of the best scores on the ${EMBED.scenarios.length} races (0 for a race not finished)`;
+    const list = overallBoard();
+    html = list.length
+      ? list.slice(0, BOARD_SHOWN).map((e, i) => line([rank(i), escapeHtml(e.name), `${e.races}/${EMBED.scenarios.length}`, e.mean.toFixed(1)], e.name.toLowerCase() === me)).join("")
+      : `<tr><td class="muted">No race yet.</td></tr>`;
+    $("board-reference").textContent = "";
+  }
+  $("board-table").tBodies[0].innerHTML = html;
+  $("board-source").textContent = !GLOBAL_URL ? "Kept in this browser only."
+    : globalOn() ? "Global: everyone who plays this game." : G.status === "loading" ? "Loading the global leaderboard…"
+    : "The global leaderboard cannot be reached: showing this browser.";
+  $("board-clear").classList.toggle("hidden", !!GLOBAL_URL && globalOn());
+  const sel = $("play-scenario");   // the best time of every race, in the menu
+  EMBED.scenarios.forEach((s2, k) => {
+    const l2 = boardOf(s2);
+    if (sel.options[k]) sel.options[k].textContent = s2.label + (l2.length ? `  ·  best ${l2[0].t.toFixed(1)}` : "");
+  });
+}
+
+// ------------------------------------------------------------------ the finish: ranking, congratulations, saving
+function cheerFor(sc, name, you) {   // compared with the leaderboard as it was before this race
+  const list = boardOf(sc), k = name.toLowerCase();
+  const mine = list.find(e => e.name.toLowerCase() === k), others = list.filter(e => e.name.toLowerCase() !== k);
+  const improved = !mine || you < mine.t - 1e-9;
+  const rankOf = (t) => 1 + others.filter(e => e.t < t - 1e-9).length;
+  const rank = rankOf(improved ? you : mine.t), before = mine ? rankOf(mine.t) : null;
+  const holder = list[0];
+  if (improved && rank === 1) {
+    return holder && holder.name.toLowerCase() === k
+      ? { cls: "crown", text: "👑 You keep the crown, even faster!", sub: `${(mine.t - you).toFixed(1)} steps better than your record`, confetti: 40 }
+      : { cls: "crown", text: "👑 You take the crown!", sub: holder ? `${holder.name} held it with ${holder.t.toFixed(1)} steps` : "The first to finish this race", confetti: 120 };
+  }
+  const medal = ["", "🥇", "🥈", "🥉"][rank] || "";
+  if (improved && rank <= 3 && (before === null || before > 3)) return { cls: "", text: `${medal} You enter the top 3!`, sub: `#${rank} on this race`, confetti: 40 };
+  if (improved && mine) return { cls: "", text: `${medal} New personal best!`, sub: `${(mine.t - you).toFixed(1)} steps better · #${rank} on this race`, confetti: rank <= 3 ? 25 : 0 };
+  if (improved) return { cls: "", text: `${medal} First finish on this race!`, sub: `#${rank} on this race`, confetti: 0 };
+  return { cls: "", text: "", sub: `Your record stays at ${mine.t.toFixed(1)} steps (#${rank})`, confetti: 0 };
+}
+function confetti(n) {
+  const box = $("confetti"), colors = ["#ffd54a", "#ff6b6b", "#4c8dff", "#3ddc97", "#ff9f43", "#c56cf0", "#ffffff"];
+  for (let i = 0; i < n; i++) {
+    const c = document.createElement("span");
+    c.style.left = `${Math.random() * 100}%`;
+    c.style.background = colors[i % colors.length];
+    c.style.animationDelay = `${Math.random() * 0.5}s`;
+    c.style.animationDuration = `${1.4 + Math.random() * 1.1}s`;
+    c.style.transform = `rotate(${Math.random() * 360}deg)`;
+    box.appendChild(c);
+    setTimeout(() => c.remove(), 3200);
+  }
+}
+function finishRace(name) {   // record the race: this browser, then the global leaderboard (once a name is given)
+  const S = P.state, sc = currentScenario(), you = S.arrival_time;
+  P.cheer = cheerFor(sc, name || "Player", you);
+  saveLocalRun(sc, { name: name || "Player", t: you, score: S.score, date: new Date().toISOString() });
+  if (P.cheer.confetti) confetti(P.cheer.confetti);
+  if (GLOBAL_URL && name) {
+    P.submit = "sending";
+    submitGlobal({ name, scenario: boardKey(sc), t: you, actions: JSON.parse(P.game.actions_json()), version: EMBED.version || "" })
+      .then(err => { P.submit = err ? `error: ${err}` : "saved"; renderBoard(); if (P.state === S) gameOverlay(); });
+  } else P.submit = GLOBAL_URL ? "need-name" : "local";
+  renderBoard();
+}
+function gameOverlay() {
+  const S = P.state;
+  if (!S || !S.done) { hideOverlay(); return; }
+  const ep = ghostEpisode(), you = S.arrival_time, sc = currentScenario();
+  if (!P.recorded) {   // once per race
+    P.recorded = true; P.cheer = null; P.submit = null;
+    if (you !== null && sc) {
+      if (GLOBAL_URL && !playerName()) P.submit = "need-name";   // asked in the overlay, then recorded
+      else finishRace(playerName());
+    }
+  }
+  // the ranking leaves out the reference boat (the oracle, who knows the future wind): it is shown greyed, under it
+  const boats = ep ? ep.boats : [], refs = boats.filter(b => b.reference);
+  const rows = [["You", you, S.score, PLAYER_COLOR]].concat(boats.filter(b => !b.reference).map(b => [b.name, b.arrived ? b.arrival_time : null, b.score, b.color]))
+    .sort((a, b) => (a[1] === null) - (b[1] === null) || a[1] - b[1]);
+  const line = ([name, t, sc2, color], extra) => `<tr${extra}><td><span class="swatch" style="background:${color}"></span> ${escapeHtml(name)}</td>` +
+    `<td class="num">${t === null ? "–" : t.toFixed(1) + " steps"}</td><td class="num">${sc2.toFixed(1)}</td></tr>`;
+  const table = rows.map(r => line(r, "")).join("") +
+    refs.map(b => line([b.name + " (knows the future)", b.arrived ? b.arrival_time : null, b.score, "#888"], ' style="opacity:.45"')).join("");
+  const title = you !== null ? "You reached the lighthouse!" : "Time is up";
+  const cheer = P.cheer ? (P.cheer.text ? `<div class="cheer ${P.cheer.cls}">${escapeHtml(P.cheer.text)}</div>` : "") +
+    (P.cheer.sub ? `<div class="sub">${escapeHtml(P.cheer.sub)}</div>` : "") : "";
+  const submit = P.submit === "need-name"
+      ? `<div class="row" style="justify-content:center; margin-top:8px">Your name <input type="text" id="overlay-name" maxlength="20"
+           placeholder="for the leaderboard"><button class="primary" id="overlay-save">Save</button></div>`
+    : P.submit === "sending" ? `<div class="sub">Saving on the global leaderboard…</div>`
+    : P.submit === "saved" ? `<div class="sub">Saved on the global leaderboard ✓</div>`
+    : P.submit && P.submit.startsWith("error") ? `<div class="sub">Not saved globally (${escapeHtml(P.submit.slice(7))}); kept in this browser.</div>` : "";
+  showOverlay(`<div class="box"><h3>${title}</h3>` +
+    (you !== null ? `<div>${you.toFixed(1)} steps · score ${S.score.toFixed(1)}</div>` : "") + cheer +
+    `<table>${table}</table>${submit}<button class="primary" id="btn-again">Play again (R)</button></div>`);
+  $("btn-again").addEventListener("click", restart);
+  if (P.submit === "need-name") {
+    const save = () => { const nm = $("overlay-name").value.trim(); if (!nm) return; setPlayerName(nm); finishRace(playerName()); gameOverlay(); };
+    $("overlay-save").addEventListener("click", save);
+    $("overlay-name").addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+    $("overlay-name").focus();
+  }
+}
+
+// ================================================================================================ tabs, keys, start
+let tab = "replay";
+function setTab(name) {
+  tab = name;
+  $("tab-replay").setAttribute("aria-selected", String(name === "replay"));
+  $("tab-play").setAttribute("aria-selected", String(name === "play"));
+  $("panel-replay").classList.toggle("hidden", name !== "replay");
+  $("panel-play").classList.toggle("hidden", name !== "play");
+  $("drop").classList.toggle("hidden", name !== "replay" || !!R.ep);
+  if (name !== "replay") setPlaying(false);
+  if (name !== "play") stopAuto();
+  render();
+}
+function render() {
+  readColors();
+  maskKey = null;
+  if (tab === "replay") { if (R.ep) renderReplay(); else { drawEmpty(); $("subtitle").textContent = ""; } }
+  else renderPlay();
+}
+$("tab-replay").addEventListener("click", () => setTab("replay"));
+$("opt-style").addEventListener("change", () => {
+  try { localStorage.setItem("sailing-map-style", $("opt-style").value); } catch (e) {}
+  updateLegend(); render();
+});
+try { const st = localStorage.getItem("sailing-map-style"); if (st) $("opt-style").value = st; } catch (e) {}
+updateLegend();
+$("tab-play").addEventListener("click", () => setTab("play"));
+
+document.addEventListener("keydown", (e) => {
+  const t = e.target;
+  if ((t && t.matches && t.matches("input[type=number], input[type=text], select")) || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (tab === "replay") {
+    if (e.code === "Space") { e.preventDefault(); setPlaying(!R.playing); }
+    else if (e.code === "ArrowRight") { e.preventDefault(); stepBy(1); }
+    else if (e.code === "ArrowLeft") { e.preventDefault(); stepBy(-1); }
+    else if (e.code === "Home") { setPlaying(false); R.t = 0; renderReplay(); }
+    else if (e.code === "End" && R.ep) { setPlaying(false); R.t = R.ep.T; renderReplay(); }
+  } else {
+    if (e.repeat && $("opt-auto").checked) return;
+    if (e.code in ARROW_VECTORS) { e.preventDefault(); arrowDown(e.code); return; }
+    const letter = e.key && e.key.length === 1 ? e.key.toLowerCase() : "";
+    const k = letter ? LAYOUT_KEYS[KEY_LAYOUT].indexOf(letter) : -1;
+    if (k >= 0) { e.preventDefault(); onAction(KEYPAD_ORDER[k]); }
+    else if (letter === "r") { e.preventDefault(); if (!e.repeat) restart(); }
+    else if (e.code in KEY_TO_ACTION) { e.preventDefault(); onAction(KEY_TO_ACTION[e.code]); }
+  }
+});
+const arrows = { held: new Set(), pressed: new Set(), timer: null };
+function arrowDown(code) {
+  arrows.held.add(code); arrows.pressed.add(code);
+  if (!arrows.timer) arrows.timer = setTimeout(fireArrows, ARROW_CHORD_MS);
+}
+function fireArrows() {
+  arrows.timer = null;
+  let dx = 0, dy = 0;
+  for (const c of new Set([...arrows.pressed, ...arrows.held])) { dx += ARROW_VECTORS[c][0]; dy += ARROW_VECTORS[c][1]; }
+  arrows.pressed.clear();
+  const a = VECTOR_ACTION[`${Math.sign(dx)},${Math.sign(dy)}`];
+  if (a !== undefined) onAction(a);
+}
+document.addEventListener("keyup", (e) => { if (e.code in ARROW_VECTORS) arrows.held.delete(e.code); });
+window.addEventListener("blur", () => arrows.held.clear());
+
+new ResizeObserver(() => render()).observe(mapbox);
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+buildKeypad();
+readColors();
+render();
+
+// ?replay=a.json,b.json loads replays by URL; ?tab=play opens the second tab
+(async () => {
+  const urls = (PARAMS.get("replay") || "").split(",").map(s => s.trim()).filter(Boolean);
+  for (const u of urls) {
+    try { addEpisode(JSON.parse(await fetchText(new URL(u, location.href).href)), u.split("/").pop()); }
+    catch (err) { alert(`Could not load ${u}: ${err.message}`); }
+  }
+  setupDemo();
+  if (GAME) setupGame();
+  else if (PARAMS.get("tab") === "play" || (EMBED && EMBED.tab === "play" && !PARAMS.get("tab"))) setTab("play");
+})();
+</script>
+</body>
+</html>

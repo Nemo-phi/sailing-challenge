@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sailing-challenge"
+dynamic = ["version"]
+description = "Reinforcement learning sailing challenge: environment, boat physics, score and local evaluation"
+readme = "README.md"
+requires-python = ">=3.10"
+# The core of the environment only needs NumPy. The pinned versions used for the evaluation are in requirements.txt.
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+# The core of the environment only needs NumPy (it also runs in the browser, in the replay page).
+# gymnasium: the gymnasium.Env interface; plots: sailing_challenge.render (the notebooks).
+gym = ["gymnasium>=1.0"]
+plots = ["matplotlib>=3.7", "scipy>=1.10"]
+
+[tool.setuptools.dynamic]
+version = {attr = "sailing_challenge.constants.VERSION"}
+
+[tool.setuptools.packages.find]
+include = ["sailing_challenge*"]
+
+[tool.setuptools.package-data]
+sailing_challenge = ["regimes/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

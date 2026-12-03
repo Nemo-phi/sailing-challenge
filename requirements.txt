@@ -1,0 +1,10 @@
+# Pinned versions. The Codabench Docker image (Python 3.12) uses exactly these:
+# keep them identical, scikit-learn models saved with pickle depend on it.
+numpy==2.5.5
+scipy==1.18.1
+scikit-learn==1.9.1
+gymnasium==1.4.0
+matplotlib==3.11.2
+# Not in the Codabench image: to open the notebooks and to run the tests.
+notebook
+pytest==9.2.0
