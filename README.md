@@ -6,6 +6,12 @@ Steer a sailboat from the bottom to the top of a 128 x 128 sea, around four isla
 in a wind that changes during the race. Train your agent on races you draw yourself, then submit it:
 it is ranked on hidden races, on Codabench.
 
+<p align="center"><img src="docs/race.jpg" width="560" alt="A race at step 80: two boats and their tracks, on either side of the central island, in the wind"></p>
+
+*A race of the training regime (seed 18) at step 80: two agents of the notebooks, on either side of the central
+island, the naive agent (orange) and Q0 (green). Arrows: where the wind blows to; white water: stronger wind.
+Watch races move, or sail yourself, on the [replay page](https://trahier.github.io/sailing-challenge/replay/).*
+
 ## Quick start
 
 Python 3.12 (the version of Codabench) or 3.13.
