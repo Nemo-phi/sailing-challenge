@@ -25,15 +25,25 @@ pip install -e .                    # the package sailing_challenge
 python -m pytest                    # a few minutes (the notebooks included)
 ```
 
+**The environment.** A standard Gymnasium environment: reset it to start a race, then step it, one move at a time.
+This is what your agent will see.
+
 ```python
-from sailing_challenge import SailingEnv, evaluate
-from submission_template.agent import MyAgent
+from sailing_challenge import SailingEnv
 
 env = SailingEnv()                       # the training regime
 obs, info = env.reset(seed=1)            # a seed draws a whole race (wind included)
-obs, reward, terminated, truncated, info = env.step(0)   # 0 = north
+obs, reward, terminated, truncated, info = env.step(0)   # one move: 0 = north
+```
 
-results, summary = evaluate(MyAgent())   # the 20 fixed training races, exactly as on Codabench
+**Your score.** `evaluate` sails your agent on the 20 fixed races of the training regime and scores it as Codabench does
+(Codabench uses other races, hidden). `MyAgent` is the agent of the submission template, the one you will edit and submit.
+
+```python
+from sailing_challenge import evaluate
+from submission_template.agent import MyAgent
+
+results, summary = evaluate(MyAgent())
 print(summary["score"])
 ```
 
