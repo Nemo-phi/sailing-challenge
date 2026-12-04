@@ -45,19 +45,21 @@ Then open the notebooks, in order, with Jupyter (`jupyter notebook`) or your edi
 
 - **The map** is fixed and public: start at the bottom, goal at the top (a circle of radius 2), four islands in between.
   Islands are sets of forbidden cells: a move that would enter one stops the boat (a crash; the race goes on).
+
 - **Actions**: 8 compass headings (0 = N, 1 = NE, ..., 7 = NW) and 8 = stay.
-- **The boat** is continuous (position, velocity), and its speed depends on the angle between its heading and the wind:
-  it barely moves straight into the wind (the no-go zone), and it is about three times faster on a reach than when
-  beating upwind. The physics is public and exact (`sailing_challenge.physics`).
+
+- **The boat** is continuous (position, velocity), and its speed depends on the angle between its heading and the wind.
+  The physics is public and exact (`sailing_challenge.physics`).
+
 - **The wind** is a field over the whole map, observed at every step. It varies across the map and evolves during the
-  race: it turns, sometimes one side of the map turns against the other, and gusts and lulls drift across the sea.
-  Each race draws its own hidden parameters (how fast the wind turns, how much...): the current wind does not tell how
-  it will evolve. Your state should contain what the history of the wind teaches you.
+  race. Each race draws its own hidden parameters (how fast the wind turns, how much...): the current wind does not tell
+  how it will evolve.
+
 - **The score** of a race is `100 * 0.995 ** t`, where `t` is the (fractional) arrival time in steps; 0 if the boat does
   not arrive within 500 steps. The score of an agent is the mean over the races.
+
 - **Training and ranking races**: the training regime is public (`sailing_challenge/regimes/train.json`), and you can
-  draw as many races as you like. The races of Codabench use the same mechanisms, with hidden settings and hidden seeds:
-  an agent that only memorizes training races will do worse there.
+  draw as many races as you like. The races of Codabench use the same mechanisms, with hidden settings and hidden seeds.
 
 ## Your agent
 
@@ -79,17 +81,12 @@ Rules of the evaluation (identical locally and on Codabench):
 - your agent is a **frozen policy**: it is loaded once, and every race plays a fresh copy of it. It may keep a memory
   within a race (the history of the wind, for instance), but nothing is learned during the evaluation and nothing passes
   from one race to the next;
-- it runs in its own process, which only receives the observations: it may read the files of its submission, nothing
-  else; no subprocess; the network is cut;
 - an invalid action is played as "stay" and counted; an exception ends the race (score 0);
 - allowed libraries: numpy, scipy, scikit-learn, gymnasium, matplotlib, in the versions of `requirements.txt` (no PyTorch).
 
-**Time budget.** A submission has 1 740 s on the reference machine of the budget
-(<!--set:reference-->an Intel Xeon E5-2650 v4 (2016) of the public queue of Codabench<!--/set:reference-->), loading included,
-for the <!--set:seeds-->40<!--/set:seeds--> races of a phase. The machines of Codabench do not all run at the same speed:
-before your agent starts, the evaluation times two fixed pieces of work: a machine twice as slow gives twice the time,
-and no machine gives less than 1 740 s. `check` runs the same calibration on your computer, and tells you which share of the budget your
-agent would use: aim for less than half.
+**Time budget.** <!--set:seeds-->40<!--/set:seeds--> races in 1 740 s, loading included, on the reference machine
+(<!--set:reference-->an Intel Xeon E5-2650 v4 (2016) of the public queue of Codabench<!--/set:reference-->); a slower
+machine gives more time. `check` tells you which share of the budget your agent would use: aim for less than half.
 
 Build, check and evaluate your submission:
 
